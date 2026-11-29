@@ -51,7 +51,10 @@ func TestNewReleaseWritesToConfiguredFile(t *testing.T) {
 		Dir:      tmpDir,
 		Filename: "release.log",
 	}
-	log := New("release", cfg)
+	log, closer := newLogger("release", cfg)
+	if closer != nil {
+		t.Cleanup(func() { _ = closer.Close() })
+	}
 	log.Info("release-log-test")
 	_ = log.Sync()
 
