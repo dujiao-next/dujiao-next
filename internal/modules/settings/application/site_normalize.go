@@ -47,6 +47,7 @@ func normalizeSiteSetting(value map[string]interface{}) jsonmap.JSON {
 	normalized[constants.SettingFieldSiteCurrency] = normalizeSiteCurrency(value[constants.SettingFieldSiteCurrency])
 	normalized["template_mode"] = normalizeSiteTemplateMode(value["template_mode"])
 	normalized[constants.SettingFieldStorefrontTemplate] = normalizeStorefrontTemplate(value[constants.SettingFieldStorefrontTemplate])
+	normalized[constants.SettingFieldSiteDefaultTheme] = normalizeSiteDefaultTheme(value[constants.SettingFieldSiteDefaultTheme])
 
 	if raw, ok := value["languages"]; ok {
 		normalized["languages"] = normalizeSiteLanguages(raw)
@@ -333,6 +334,18 @@ func normalizeSiteTemplateMode(raw interface{}) string {
 }
 
 // normalizeStorefrontTemplate 归一化店面模板，允许 "classic"、"vault" 或 "atelier"，默认 "classic"。
+// normalizeSiteDefaultTheme 归一化站点默认主题（system / light / dark），默认 dark。
+func normalizeSiteDefaultTheme(raw interface{}) string {
+	switch normalizeSettingText(raw) {
+	case constants.SiteThemeSystem:
+		return constants.SiteThemeSystem
+	case constants.SiteThemeLight:
+		return constants.SiteThemeLight
+	default:
+		return constants.SiteThemeDark
+	}
+}
+
 func normalizeStorefrontTemplate(raw interface{}) string {
 	switch normalizeSettingText(raw) {
 	case constants.StorefrontTemplateVault:

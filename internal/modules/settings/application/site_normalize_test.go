@@ -68,6 +68,33 @@ func TestUpdateCallbackRoutesSettingIncludesDujiaoPayWebhook(t *testing.T) {
 	}
 }
 
+func TestSiteDefaultThemeNormalized(t *testing.T) {
+	cases := []struct {
+		name  string
+		input interface{}
+		want  string
+	}{
+		{"missing", nil, constants.SiteThemeDark},
+		{"invalid", "blue", constants.SiteThemeDark},
+		{"non-string", 1, constants.SiteThemeDark},
+		{"light", "light", constants.SiteThemeLight},
+		{"system", "system", constants.SiteThemeSystem},
+		{"dark", "dark", constants.SiteThemeDark},
+		{"padded", "  light  ", constants.SiteThemeLight},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result := normalizeSiteSetting(map[string]interface{}{
+				constants.SettingFieldSiteDefaultTheme: tc.input,
+			})
+			if got := result[constants.SettingFieldSiteDefaultTheme]; got != tc.want {
+				t.Fatalf("default_theme = %v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestGetSiteBrand(t *testing.T) {
 	repo := newMockSettingRepo()
 	svc := NewService(repo)
