@@ -72,15 +72,7 @@ export const extractPaymentIPCheck = (source: unknown): PaymentIPCheckInfo | nul
   if (!source || typeof source !== 'object' || Array.isArray(source)) {
     return null
   }
-  const obj = source as Record<string, unknown>
-  let raw: unknown = null
-  if (typeof obj.checked === 'boolean') {
-    raw = obj
-  } else if (obj.payer_ip_check && typeof obj.payer_ip_check === 'object' && !Array.isArray(obj.payer_ip_check)) {
-    raw = obj.payer_ip_check
-  } else if (obj.provider_payload && typeof obj.provider_payload === 'object' && !Array.isArray(obj.provider_payload)) {
-    raw = (obj.provider_payload as Record<string, unknown>).payer_ip_check
-  }
+  const raw = (source as Record<string, unknown>).payer_ip_check
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return null
   }

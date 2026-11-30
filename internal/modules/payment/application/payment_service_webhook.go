@@ -457,6 +457,7 @@ const (
 	payerIPCheckReasonMismatch       = "ip_mismatch"
 	payerIPCheckReasonOrderIPMissing = "order_ip_missing"
 	payerIPCheckReasonPayerIPMissing = "payer_ip_missing"
+	payerIPCheckReasonQueryFailed    = "query_failed"
 )
 
 type payerIPCheckOutcome struct {
@@ -519,13 +520,28 @@ func (s *PaymentService) verifySyncCallbackPayerIP(
 		OrderNo:     pickFirstNonEmpty(strings.TrimSpace(result.OrderNo), strings.TrimSpace(payment.GatewayOrderNo)),
 		ProviderRef: pickFirstNonEmpty(strings.TrimSpace(result.ProviderRef), strings.TrimSpace(payment.ProviderRef)),
 	})
-	if err != nil {
-		log.Warnw("payment_payer_ip_query_failed", "error", err)
-		return false, "", mapProviderErrorToService(err)
-	}
-	if queryRes == nil || !queryRes.Paid {
-		log.Warnw("payment_payer_ip_query_not_paid")
-		return false, "", ErrPaymentGatewayResponseInvalid
+	if err != nil || queryRes == nil || !queryRes.Paid {
+		if err != nil {
+			log.Warnw("payment_payer_ip_query_failed", "error", err)
+		} else {
+			log.Warnw("payment_payer_ip_query_not_paid")
+		}
+		displayOrderIP, ok := normalizeClientIP(orderIP)
+		if !ok {
+			displayOrderIP = strings.TrimSpace(orderIP)
+		}
+		if payload != nil {
+			payload["payer_ip_check"] = jsonmap.JSON{
+				"checked":     true,
+				"matched":     false,
+				"reason_code": payerIPCheckReasonQueryFailed,
+				"reason":      "主动查询易支付订单失败或未返回已支付状态，无法确认支付 IP 与下单 IP 一致",
+				"order_ip":    displayOrderIP,
+				"payer_ip":    "",
+				"checked_at":  time.Now().UTC().Format(time.RFC3339),
+			}
+		}
+		return true, "", nil
 	}
 	if queryRes.Amount.Decimal.IsPositive() && queryRes.Amount.Decimal.Cmp(payment.Amount.Decimal) != 0 {
 		log.Warnw("payment_payer_ip_query_amount_mismatch",

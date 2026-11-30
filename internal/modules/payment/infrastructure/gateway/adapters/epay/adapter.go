@@ -306,7 +306,6 @@ func (a *epayAdapter) QueryPayerIP(ctx context.Context, raw jsonmap.JSON, input 
 		PayerIP:     strings.TrimSpace(res.ClientIP),
 		ProviderRef: strings.TrimSpace(res.TradeNo),
 		Amount:      amount,
-		Raw:         jsonmap.JSON(res.Raw),
 	}, nil
 }
 
