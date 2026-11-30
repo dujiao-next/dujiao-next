@@ -16,7 +16,7 @@ import TableSkeleton from '@/components/TableSkeleton.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import { useListRefresh, type ListFetchOptions } from '@/composables/useListRefresh'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { paymentExceptionLabel, paymentStatusClass, paymentStatusLabel } from '@/utils/status'
+import { extractPaymentIPCheck, paymentExceptionLabel, paymentIPCheckReasonLabel, paymentStatusClass, paymentStatusLabel } from '@/utils/status'
 import ComplianceGuardWrapper from '@/components/ComplianceGuardWrapper.vue'
 import { copyText } from '@/utils/clipboard'
 import { formatDate, toRFC3339 } from '@/utils/format'
@@ -48,6 +48,7 @@ const showDetail = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
 const detailPayment = ref<AdminPayment | null>(null)
+const detailIPCheck = computed(() => extractPaymentIPCheck(detailPayment.value))
 const exporting = ref(false)
 const exportError = ref('')
 
@@ -509,9 +510,14 @@ watch(
               </div>
             </TableCell>
             <TableCell class="px-6 py-4 text-xs">
-              <span class="inline-flex rounded-full border px-2.5 py-1 text-xs" :class="statusClass(payment.status)">
-                {{ statusLabel(payment.status) }}
-              </span>
+              <div class="space-y-1">
+                <span class="inline-flex rounded-full border px-2.5 py-1 text-xs" :class="statusClass(payment.status)">
+                  {{ statusLabel(payment.status) }}
+                </span>
+                <div v-if="payment.exception_code" class="text-warning">
+                  {{ exceptionLabel(payment.exception_code) }}
+                </div>
+              </div>
             </TableCell>
             <TableCell class="px-6 py-4 font-mono text-foreground">{{ payment.amount }} {{ payment.currency }}</TableCell>
             <TableCell class="px-6 py-4 text-xs text-muted-foreground">{{ formatFeeRate(payment) }}</TableCell>
@@ -645,10 +651,15 @@ watch(
                   <div class="text-foreground text-sm">{{ feePolicyLabel(detailPayment.fee_policy) }}</div>
                 </CardContent>
               </Card>
-              <Card v-if="detailPayment.exception_code" class="rounded-lg border-warning/40 bg-warning/5 shadow-none">
-                <CardContent class="p-4">
-                  <div class="text-xs text-warning mb-2">{{ t('admin.payments.detailException') }}</div>
-                  <div class="text-warning text-sm">{{ exceptionLabel(detailPayment.exception_code) }}</div>
+              <Card v-if="detailPayment.exception_code" class="rounded-lg border-warning/40 bg-warning/5 shadow-none md:col-span-2">
+                <CardContent class="p-4 space-y-1.5">
+                  <div class="text-xs text-warning">{{ t('admin.payments.detailException') }}</div>
+                  <div class="text-warning text-sm font-medium">{{ exceptionLabel(detailPayment.exception_code) }}</div>
+                  <div v-if="detailIPCheck && !detailIPCheck.matched" class="text-xs text-muted-foreground space-y-1 pt-1">
+                    <div>{{ t('admin.payments.ipCheckReason') }}：{{ paymentIPCheckReasonLabel(t, detailIPCheck) }}</div>
+                    <div class="font-mono">{{ t('admin.payments.ipCheckOrderIP') }}：{{ detailIPCheck.orderIP || t('admin.payments.ipCheckEmpty') }}</div>
+                    <div class="font-mono">{{ t('admin.payments.ipCheckPayerIP') }}：{{ detailIPCheck.payerIP || t('admin.payments.ipCheckEmpty') }}</div>
+                  </div>
                 </CardContent>
               </Card>
               <Card class="rounded-lg border-border bg-background shadow-none">

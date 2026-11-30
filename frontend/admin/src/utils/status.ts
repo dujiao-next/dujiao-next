@@ -58,6 +58,59 @@ export const paymentExceptionLabel = (t: TranslateFn, code?: string) => {
   return translated === key ? code : translated
 }
 
+export interface PaymentIPCheckInfo {
+  checked: boolean
+  matched: boolean
+  reasonCode: string
+  reason: string
+  orderIP: string
+  payerIP: string
+  checkedAt: string
+}
+
+export const extractPaymentIPCheck = (source: unknown): PaymentIPCheckInfo | null => {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return null
+  }
+  const obj = source as Record<string, unknown>
+  let raw: unknown = null
+  if (typeof obj.checked === 'boolean') {
+    raw = obj
+  } else if (obj.payer_ip_check && typeof obj.payer_ip_check === 'object' && !Array.isArray(obj.payer_ip_check)) {
+    raw = obj.payer_ip_check
+  } else if (obj.provider_payload && typeof obj.provider_payload === 'object' && !Array.isArray(obj.provider_payload)) {
+    raw = (obj.provider_payload as Record<string, unknown>).payer_ip_check
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null
+  }
+  const record = raw as Record<string, unknown>
+  if (!record.checked) {
+    return null
+  }
+  return {
+    checked: Boolean(record.checked),
+    matched: Boolean(record.matched),
+    reasonCode: typeof record.reason_code === 'string' ? record.reason_code.trim() : '',
+    reason: typeof record.reason === 'string' ? record.reason.trim() : '',
+    orderIP: typeof record.order_ip === 'string' ? record.order_ip.trim() : '',
+    payerIP: typeof record.payer_ip === 'string' ? record.payer_ip.trim() : '',
+    checkedAt: typeof record.checked_at === 'string' ? record.checked_at.trim() : '',
+  }
+}
+
+export const paymentIPCheckReasonLabel = (t: TranslateFn, info?: PaymentIPCheckInfo | null) => {
+  if (!info || info.matched) return ''
+  if (info.reasonCode) {
+    const key = `admin.payments.ipCheckReasons.${info.reasonCode}`
+    const translated = t(key)
+    if (translated !== key) {
+      return translated
+    }
+  }
+  return info.reason || paymentExceptionLabel(t, 'payer_ip_mismatch_payment_succeeded')
+}
+
 export const paymentStatusClass = (status?: string) => {
   switch (status) {
     case 'success':

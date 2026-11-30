@@ -2,11 +2,15 @@ package epayadapter
 
 import (
 	"context"
+	"crypto"
 	"crypto/md5"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -327,4 +331,104 @@ func buildEpayAdapterSignContent(params map[string]string) string {
 func md5Hex(content string) string {
 	sum := md5.Sum([]byte(content))
 	return strings.ToLower(hex.EncodeToString(sum[:]))
+}
+
+func TestEpayAdapter_PayerIPCheck(t *testing.T) {
+	a := NewEpayAdapter()
+	checker, ok := a.(paymentcontract.GatewayPayerIPChecker)
+	if !ok {
+		t.Fatalf("epayAdapter must implement GatewayPayerIPChecker")
+	}
+	if checker.RequiresPayerIPCheck(jsonmap.JSON{}) {
+		t.Fatalf("expected default check_payer_ip to be false")
+	}
+	if !checker.RequiresPayerIPCheck(jsonmap.JSON{"check_payer_ip": true}) {
+		t.Fatalf("expected check_payer_ip=true to return true")
+	}
+
+	t.Run("query v1", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"code":1,"trade_no":"T-V1","out_trade_no":"O-V1","status":1,"clientip":"203.0.113.11"}`))
+		}))
+		defer server.Close()
+
+		raw := jsonmap.JSON{
+			"gateway_url":    server.URL,
+			"epay_version":   "v1",
+			"merchant_id":    "1001",
+			"merchant_key":   "k-1",
+			"notify_url":     "https://api.example.com/notify",
+			"return_url":     "https://shop.example.com/return",
+			"check_payer_ip": true,
+		}
+		res, err := checker.QueryPayerIP(context.Background(), raw, paymentcontract.GatewayPayerIPCheckInput{
+			OrderNo: "O-V1",
+		})
+		if err != nil {
+			t.Fatalf("QueryPayerIP v1 failed: %v", err)
+		}
+		if !res.Paid || res.PayerIP != "203.0.113.11" || res.ProviderRef != "T-V1" {
+			t.Fatalf("unexpected v1 QueryPayerIP result: %#v", res)
+		}
+	})
+
+	t.Run("query v2", func(t *testing.T) {
+		merchantPriv, _ := generateAdapterRSAKeyPair(t)
+		platformPriv, platformPub := generateAdapterRSAKeyPair(t)
+
+		block, _ := pem.Decode([]byte(platformPriv))
+		parsedPriv, err := x509.ParsePKCS1PrivateKey(block.Bytes)
+		if err != nil {
+			t.Fatalf("parse private key: %v", err)
+		}
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			signMap := map[string]string{
+				"code":         "0",
+				"trade_no":     "T-V2",
+				"out_trade_no": "O-V2",
+				"status":       "1",
+				"pid":          "1002",
+				"clientip":     "198.51.100.77",
+				"timestamp":    "1721206072",
+			}
+			hashed := sha256.Sum256([]byte(buildEpayAdapterSignContent(signMap)))
+			sigBytes, err := rsa.SignPKCS1v15(rand.Reader, parsedPriv, crypto.SHA256, hashed[:])
+			if err != nil {
+				t.Fatalf("sign response: %v", err)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code":         0,
+				"trade_no":     "T-V2",
+				"out_trade_no": "O-V2",
+				"status":       1,
+				"pid":          1002,
+				"clientip":     "198.51.100.77",
+				"timestamp":    1721206072,
+				"sign":         base64.StdEncoding.EncodeToString(sigBytes),
+				"sign_type":    "RSA",
+			})
+		}))
+		defer server.Close()
+
+		raw := jsonmap.JSON{
+			"gateway_url":         server.URL,
+			"epay_version":        "v2",
+			"merchant_id":         "1002",
+			"private_key":         merchantPriv,
+			"platform_public_key": platformPub,
+			"notify_url":          "https://api.example.com/notify",
+			"return_url":          "https://shop.example.com/return",
+			"check_payer_ip":      true,
+		}
+		res, err := checker.QueryPayerIP(context.Background(), raw, paymentcontract.GatewayPayerIPCheckInput{
+			OrderNo: "O-V2",
+		})
+		if err != nil {
+			t.Fatalf("QueryPayerIP v2 failed: %v", err)
+		}
+		if !res.Paid || res.PayerIP != "198.51.100.77" || res.ProviderRef != "T-V2" {
+			t.Fatalf("unexpected v2 QueryPayerIP result: %#v", res)
+		}
+	})
 }

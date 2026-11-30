@@ -3,12 +3,14 @@ package application
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"time"
 
+	orderapp "github.com/dujiao-next/internal/modules/order/application"
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
-
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
+	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/shared/jsonmap"
@@ -64,16 +66,22 @@ func (s *PaymentService) HandleSyncCallback(
 		payload = result.Payload
 	}
 
+	ipMismatch, queriedRef, err := s.verifySyncCallbackPayerIP(channel, p, payment, result, payload)
+	if err != nil {
+		return nil, err
+	}
+
 	callbackInput := PaymentCallbackInput{
-		PaymentID:   payment.ID,
-		OrderNo:     result.OrderNo,
-		ChannelID:   channel.ID,
-		Status:      result.Status,
-		ProviderRef: pickFirstNonEmpty(result.ProviderRef, payment.ProviderRef),
-		Amount:      result.Amount,
-		Currency:    strings.ToUpper(strings.TrimSpace(result.Currency)),
-		PaidAt:      result.PaidAt,
-		Payload:     payload,
+		PaymentID:       payment.ID,
+		OrderNo:         result.OrderNo,
+		ChannelID:       channel.ID,
+		Status:          result.Status,
+		ProviderRef:     pickFirstNonEmpty(result.ProviderRef, queriedRef, payment.ProviderRef),
+		Amount:          result.Amount,
+		Currency:        strings.ToUpper(strings.TrimSpace(result.Currency)),
+		PaidAt:          result.PaidAt,
+		Payload:         payload,
+		payerIPMismatch: ipMismatch,
 	}
 	return s.HandleCallback(callbackInput)
 }
@@ -443,4 +451,212 @@ func (s *PaymentService) HandleStripeWebhook(input WebhookCallbackInput) (*payme
 		constants.PaymentProviderOfficial,
 		constants.PaymentChannelTypeStripe,
 	)
+}
+
+const (
+	payerIPCheckReasonMismatch       = "ip_mismatch"
+	payerIPCheckReasonOrderIPMissing = "order_ip_missing"
+	payerIPCheckReasonPayerIPMissing = "payer_ip_missing"
+)
+
+type payerIPCheckOutcome struct {
+	Matched    bool
+	ReasonCode string
+	Reason     string
+	OrderIP    string
+	PayerIP    string
+}
+
+// verifySyncCallbackPayerIP 在支付成功回调落库前主动向网关查询付款人 IP，并与下单 IP 做精确一致性校验。
+// 所有数据库只读查询与外部 HTTP 请求均在事务外完成，避免 SQLite 单连接池自锁。
+func (s *PaymentService) verifySyncCallbackPayerIP(
+	channel *paymentdomain.PaymentChannel,
+	provider paymentcontract.GatewayProvider,
+	payment *paymentdomain.Payment,
+	result *paymentcontract.GatewayCallbackResult,
+	payload jsonmap.JSON,
+) (bool, string, error) {
+	if channel == nil || provider == nil || payment == nil || result == nil {
+		return false, "", nil
+	}
+	if normalizePaymentStatus(result.Status) != constants.PaymentStatusSuccess {
+		return false, "", nil
+	}
+	if payment.Status == constants.PaymentStatusSuccess {
+		return false, "", nil
+	}
+
+	checker, ok := provider.(paymentcontract.GatewayPayerIPChecker)
+	if !ok || !checker.RequiresPayerIPCheck(channel.ConfigJSON) {
+		return false, "", nil
+	}
+
+	// 回调金额或币种明显不符时跳过外网查单，交由后续 HandleCallback 统一拒绝，避免被恶意请求放大外部请求。
+	if !result.Amount.Decimal.IsPositive() || result.Amount.Decimal.Cmp(payment.Amount.Decimal) != 0 {
+		return false, "", nil
+	}
+	if currency := strings.TrimSpace(result.Currency); currency != "" && !strings.EqualFold(currency, strings.TrimSpace(payment.Currency)) {
+		return false, "", nil
+	}
+
+	log := paymentLogger(
+		"payment_id", payment.ID,
+		"order_id", payment.OrderID,
+		"channel_id", channel.ID,
+		"provider_type", channel.ProviderType,
+	)
+
+	orderIP, err := s.loadExpectedOrderClientIP(payment)
+	if err != nil {
+		log.Warnw("payment_payer_ip_load_order_failed", "error", err)
+		return false, "", err
+	}
+
+	ctx, cancel := detachOutboundRequestContext(context.Background())
+	defer cancel()
+
+	queryRes, err := checker.QueryPayerIP(ctx, channel.ConfigJSON, paymentcontract.GatewayPayerIPCheckInput{
+		OrderNo:     pickFirstNonEmpty(strings.TrimSpace(result.OrderNo), strings.TrimSpace(payment.GatewayOrderNo)),
+		ProviderRef: pickFirstNonEmpty(strings.TrimSpace(result.ProviderRef), strings.TrimSpace(payment.ProviderRef)),
+	})
+	if err != nil {
+		log.Warnw("payment_payer_ip_query_failed", "error", err)
+		return false, "", mapProviderErrorToService(err)
+	}
+	if queryRes == nil || !queryRes.Paid {
+		log.Warnw("payment_payer_ip_query_not_paid")
+		return false, "", ErrPaymentGatewayResponseInvalid
+	}
+	if queryRes.Amount.Decimal.IsPositive() && queryRes.Amount.Decimal.Cmp(payment.Amount.Decimal) != 0 {
+		log.Warnw("payment_payer_ip_query_amount_mismatch",
+			"expected_amount", payment.Amount.String(),
+			"query_amount", queryRes.Amount.String(),
+		)
+		return false, "", ErrPaymentAmountMismatch
+	}
+
+	outcome := evaluatePayerIPMatch(orderIP, queryRes.PayerIP)
+	if payload != nil {
+		payload["payer_ip_check"] = jsonmap.JSON{
+			"checked":     true,
+			"matched":     outcome.Matched,
+			"reason_code": outcome.ReasonCode,
+			"reason":      outcome.Reason,
+			"order_ip":    outcome.OrderIP,
+			"payer_ip":    outcome.PayerIP,
+			"checked_at":  time.Now().UTC().Format(time.RFC3339),
+		}
+	}
+
+	if !outcome.Matched {
+		log.Warnw("payment_payer_ip_mismatch_blocked",
+			"reason_code", outcome.ReasonCode,
+			"order_ip", outcome.OrderIP,
+			"payer_ip", outcome.PayerIP,
+		)
+	} else {
+		log.Infow("payment_payer_ip_matched",
+			"order_ip", outcome.OrderIP,
+			"payer_ip", outcome.PayerIP,
+		)
+	}
+
+	return !outcome.Matched, strings.TrimSpace(queryRes.ProviderRef), nil
+}
+
+func (s *PaymentService) loadExpectedOrderClientIP(payment *paymentdomain.Payment) (string, error) {
+	if payment == nil {
+		return "", ErrPaymentNotFound
+	}
+	if payment.OrderID > 0 {
+		if s.orderRepo == nil {
+			return "", orderapp.ErrOrderFetchFailed
+		}
+		order, err := s.orderRepo.GetByID(payment.OrderID)
+		if err != nil {
+			return "", orderapp.ErrOrderFetchFailed
+		}
+		if order == nil {
+			return "", orderapp.ErrOrderNotFound
+		}
+		return strings.TrimSpace(order.ClientIP), nil
+	}
+	if s.walletRepo == nil {
+		return "", ErrPaymentUpdateFailed
+	}
+	recharge, err := s.walletRepo.GetRechargeOrderByPaymentID(payment.ID)
+	if err != nil {
+		return "", ErrPaymentUpdateFailed
+	}
+	if recharge == nil {
+		return "", walletcontract.ErrRechargeNotFound
+	}
+	return strings.TrimSpace(recharge.ClientIP), nil
+}
+
+func evaluatePayerIPMatch(rawOrderIP, rawPayerIP string) payerIPCheckOutcome {
+	normOrderIP, orderOK := normalizeClientIP(rawOrderIP)
+	normPayerIP, payerOK := normalizeClientIP(rawPayerIP)
+
+	displayOrderIP := normOrderIP
+	if displayOrderIP == "" {
+		displayOrderIP = strings.TrimSpace(rawOrderIP)
+	}
+	displayPayerIP := normPayerIP
+	if displayPayerIP == "" {
+		displayPayerIP = strings.TrimSpace(rawPayerIP)
+	}
+
+	if !orderOK {
+		return payerIPCheckOutcome{
+			Matched:    false,
+			ReasonCode: payerIPCheckReasonOrderIPMissing,
+			Reason:     "下单 IP 缺失或无效，无法确认与支付 IP 一致",
+			OrderIP:    displayOrderIP,
+			PayerIP:    displayPayerIP,
+		}
+	}
+	if !payerOK {
+		return payerIPCheckOutcome{
+			Matched:    false,
+			ReasonCode: payerIPCheckReasonPayerIPMissing,
+			Reason:     "易支付未返回有效支付 IP（clientip），无法确认与下单 IP 一致",
+			OrderIP:    normOrderIP,
+			PayerIP:    displayPayerIP,
+		}
+	}
+	if normOrderIP != normPayerIP {
+		return payerIPCheckOutcome{
+			Matched:    false,
+			ReasonCode: payerIPCheckReasonMismatch,
+			Reason:     "支付 IP 与下单 IP 不一致，已拒绝完成订单",
+			OrderIP:    normOrderIP,
+			PayerIP:    normPayerIP,
+		}
+	}
+	return payerIPCheckOutcome{
+		Matched: true,
+		OrderIP: normOrderIP,
+		PayerIP: normPayerIP,
+	}
+}
+
+func normalizeClientIP(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	if idx := strings.IndexByte(trimmed, ','); idx >= 0 {
+		trimmed = strings.TrimSpace(trimmed[:idx])
+	}
+	if trimmed == "" {
+		return "", false
+	}
+	if addr, err := netip.ParseAddr(trimmed); err == nil {
+		return addr.Unmap().String(), true
+	}
+	if addrPort, err := netip.ParseAddrPort(trimmed); err == nil {
+		return addrPort.Addr().Unmap().String(), true
+	}
+	return "", false
 }

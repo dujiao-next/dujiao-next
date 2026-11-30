@@ -12,9 +12,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Card, CardContent } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
+  extractPaymentIPCheck,
   orderStatusClass,
   orderStatusLabel,
   paymentExceptionLabel as paymentExceptionLabelMap,
+  paymentIPCheckReasonLabel as paymentIPCheckReasonLabelMap,
   paymentStatusClass as paymentStatusClassMap,
   paymentStatusLabel as paymentStatusLabelMap,
 } from '@/utils/status'
@@ -445,6 +447,8 @@ const resetManualConfirmForm = () => {
 }
 
 const paymentExceptionLabel = (code?: string) => paymentExceptionLabelMap(t, code)
+const paymentIPCheck = (payment: AdminPayment) => extractPaymentIPCheck(payment)
+const paymentIPCheckReason = (payment: AdminPayment) => paymentIPCheckReasonLabelMap(t, paymentIPCheck(payment))
 
 // 欠付款项已转入用户余额，不能再拿来确认履约（后端同样会拒绝）。
 const isManualConfirmSelectable = (payment: AdminPayment) =>
@@ -1101,9 +1105,14 @@ watch(
                       <div class="text-muted-foreground">{{ providerTypeLabel(payment.provider_type) }} / {{ paymentChannelTypeLabel(payment) }}</div>
                     </TableCell>
                     <TableCell class="px-4 py-3 text-xs">
-                      <span class="inline-flex rounded-full border px-2.5 py-1 text-xs" :class="paymentStatusClass(payment.status)">
-                        {{ paymentStatusLabel(payment.status) }}
-                      </span>
+                      <div class="space-y-1">
+                        <span class="inline-flex rounded-full border px-2.5 py-1 text-xs" :class="paymentStatusClass(payment.status)">
+                          {{ paymentStatusLabel(payment.status) }}
+                        </span>
+                        <div v-if="payment.exception_code" class="text-warning">
+                          {{ paymentExceptionLabel(payment.exception_code) }}
+                        </div>
+                      </div>
                     </TableCell>
                     <TableCell class="px-4 py-3 text-xs text-muted-foreground">{{ formatFeeRate(payment) }}</TableCell>
                     <TableCell class="px-4 py-3 font-mono text-foreground">{{ formatMoney(payment.amount, payment.currency) }}</TableCell>
@@ -1151,8 +1160,15 @@ watch(
                       </span>
                       <span class="font-mono text-foreground">{{ formatMoney(payment.amount, payment.currency) }}</span>
                     </div>
-                    <div v-if="payment.exception_code" class="text-warning">
-                      {{ paymentExceptionLabel(payment.exception_code) }}
+                    <div v-if="payment.exception_code" class="text-warning space-y-0.5">
+                      <div>{{ paymentExceptionLabel(payment.exception_code) }}</div>
+                      <template v-if="paymentIPCheck(payment) && !paymentIPCheck(payment)?.matched">
+                        <div class="text-muted-foreground">{{ t('admin.payments.ipCheckReason') }}：{{ paymentIPCheckReason(payment) }}</div>
+                        <div class="font-mono text-muted-foreground">
+                          {{ t('admin.payments.ipCheckOrderIP') }}：{{ paymentIPCheck(payment)?.orderIP || t('admin.payments.ipCheckEmpty') }}
+                          · {{ t('admin.payments.ipCheckPayerIP') }}：{{ paymentIPCheck(payment)?.payerIP || t('admin.payments.ipCheckEmpty') }}
+                        </div>
+                      </template>
                     </div>
                     <div v-if="!isManualConfirmSelectable(payment)" class="text-muted-foreground">
                       {{ t('admin.orders.manualConfirmUnderpaidDisabled') }}

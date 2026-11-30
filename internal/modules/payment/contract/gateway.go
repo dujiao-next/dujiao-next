@@ -99,6 +99,28 @@ type GatewayCallbackVerifier interface {
 	VerifyCallback(cfg jsonmap.JSON, form map[string][]string, body []byte) (*GatewayCallbackResult, error)
 }
 
+// GatewayPayerIPCheckInput 是异步通知后主动查单校验付款人 IP 的输入。
+type GatewayPayerIPCheckInput struct {
+	OrderNo     string
+	ProviderRef string
+}
+
+// GatewayPayerIPCheckResult 是主动查单返回的状态与付款人 IP 事实。
+type GatewayPayerIPCheckResult struct {
+	Paid        bool
+	PayerIP     string
+	ProviderRef string
+	Amount      money.Amount
+	Raw         jsonmap.JSON
+}
+
+// GatewayPayerIPChecker 是支持主动查单校验付款人 IP 与下单 IP 一致性的可选网关能力。
+type GatewayPayerIPChecker interface {
+	GatewayProvider
+	RequiresPayerIPCheck(cfg jsonmap.JSON) bool
+	QueryPayerIP(ctx context.Context, cfg jsonmap.JSON, input GatewayPayerIPCheckInput) (*GatewayPayerIPCheckResult, error)
+}
+
 // GatewayRegistry 是应用层使用的只读网关注册表端口。
 type GatewayRegistry interface {
 	Lookup(providerType, channelType string) (GatewayProvider, bool)

@@ -623,3 +623,85 @@ type noopAdminPaymentConfirmer struct{}
 func (noopAdminPaymentConfirmer) ManualConfirmPayment(ManualConfirmPaymentInput) (*paymentdomain.Payment, error) {
 	return nil, nil
 }
+
+func TestGetAdminPaymentRedactsPayloadButPreservesPayerIPCheck(t *testing.T) {
+	h, fixture := setupAdminPaymentHandlerTest(t)
+	query := h.payments.(*fakeAdminPaymentQuery)
+	for i := range query.payments {
+		if query.payments[i].ID == fixture.OrderPaymentID {
+			query.payments[i].ProviderPayload = jsonmap.JSON{
+				"raw_secret": "must-not-leak",
+				"payer_ip_check": jsonmap.JSON{
+					"checked":     true,
+					"matched":     false,
+					"reason_code": "ip_mismatch",
+					"reason":      "支付 IP 与下单 IP 不一致",
+					"order_ip":    "203.0.113.10",
+					"payer_ip":    "198.51.100.99",
+					"checked_at":  "2026-11-30T05:00:00Z",
+				},
+			}
+		}
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "id", Value: fmt.Sprintf("%d", fixture.OrderPaymentID)}}
+	c.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/admin/payments/%d", fixture.OrderPaymentID), nil)
+
+	h.GetAdminPayment(c)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status want 200 got %d", w.Code)
+	}
+	body := w.Body.String()
+	if strings.Contains(body, "must-not-leak") {
+		t.Fatalf("detail leaked provider_payload secret: %s", body)
+	}
+	var resp struct {
+		StatusCode int                    `json:"status_code"`
+		Data       map[string]interface{} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response failed: %v", err)
+	}
+	if resp.Data["provider_payload"] != nil {
+		t.Fatalf("expected provider_payload redacted, got %#v", resp.Data["provider_payload"])
+	}
+	ipCheck, ok := resp.Data["payer_ip_check"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected top-level payer_ip_check in redacted response, got %#v", resp.Data["payer_ip_check"])
+	}
+	if ipCheck["order_ip"] != "203.0.113.10" || ipCheck["payer_ip"] != "198.51.100.99" || ipCheck["reason_code"] != "ip_mismatch" {
+		t.Fatalf("unexpected payer_ip_check summary: %#v", ipCheck)
+	}
+
+	// 列表接口同样应保留脱敏后的 payer_ip_check 而不泄露 provider_payload
+	wList := httptest.NewRecorder()
+	cList, _ := gin.CreateTestContext(wList)
+	cList.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/admin/payments?user_id=%d&page=1&page_size=20", fixture.User1ID), nil)
+	h.GetAdminPayments(cList)
+	if wList.Code != http.StatusOK {
+		t.Fatalf("list status want 200 got %d", wList.Code)
+	}
+	if strings.Contains(wList.Body.String(), "must-not-leak") {
+		t.Fatalf("list leaked provider_payload secret")
+	}
+	var listResp struct {
+		Data []map[string]interface{} `json:"data"`
+	}
+	if err := json.Unmarshal(wList.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("unmarshal list failed: %v", err)
+	}
+	foundSummary := false
+	for _, row := range listResp.Data {
+		if uint(row["id"].(float64)) == fixture.OrderPaymentID {
+			if check, ok := row["payer_ip_check"].(map[string]interface{}); ok && check["payer_ip"] == "198.51.100.99" {
+				foundSummary = true
+			}
+		}
+	}
+	if !foundSummary {
+		t.Fatalf("expected list item to include payer_ip_check summary: %+v", listResp.Data)
+	}
+}

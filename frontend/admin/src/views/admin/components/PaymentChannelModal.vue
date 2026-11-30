@@ -76,6 +76,7 @@ const epayConfig = reactive({
   return_url: '',
   target_currency: '',
   exchange_rate: '',
+  check_payer_ip: false,
 })
 
 const paypalConfig = reactive({
@@ -348,6 +349,7 @@ const resetEpayConfig = () => {
   epayConfig.return_url = ''
   epayConfig.target_currency = ''
   epayConfig.exchange_rate = ''
+  epayConfig.check_payer_ip = false
 }
 
 const resetPaypalConfig = () => {
@@ -488,6 +490,7 @@ const applyEpayConfig = (raw: Record<string, unknown>) => {
   epayConfig.return_url = String(raw.return_url || '')
   epayConfig.target_currency = String(raw.target_currency || '')
   epayConfig.exchange_rate = String(raw.exchange_rate || '')
+  epayConfig.check_payer_ip = Boolean(raw.check_payer_ip)
 }
 
 const applyPaypalConfig = (raw: Record<string, unknown>) => {
@@ -631,6 +634,7 @@ const buildEpayConfig = () => {
   }
   setIfNotEmpty('target_currency', epayConfig.target_currency)
   setIfNotEmpty('exchange_rate', epayConfig.exchange_rate)
+  config.check_payer_ip = Boolean(epayConfig.check_payer_ip)
   return config
 }
 
@@ -1121,6 +1125,7 @@ const handleSubmit = async () => {
     }
     delete configJson.target_currency
     delete configJson.exchange_rate
+    delete configJson.check_payer_ip
     configJson = {
       ...configJson,
       ...buildEpayConfig(),
@@ -1412,6 +1417,13 @@ const closeModal = () => {
             <div class="min-w-0">
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.exchangeRate') }}</label>
               <Input v-model="epayConfig.exchange_rate" :placeholder="t('admin.paymentChannels.modal.exchangeRatePlaceholder')" />
+            </div>
+            <div class="min-w-0 md:col-span-2 rounded-lg border border-border bg-background/60 p-3">
+              <div class="flex items-center gap-2">
+                <Switch v-model="epayConfig.check_payer_ip" />
+                <Label class="text-xs font-medium text-foreground">{{ t('admin.paymentChannels.modal.epayCheckPayerIP') }}</Label>
+              </div>
+              <div class="mt-1.5 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.epayCheckPayerIPHint') }}</div>
             </div>
           </div>
           <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.epayHint') }}</div>

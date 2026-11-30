@@ -518,6 +518,7 @@ export interface AdminPayment {
   provider_ref?: string
   pay_url?: string
   qr_code?: string
+  payer_ip_check?: Record<string, unknown>
   provider_payload?: Record<string, unknown>
 }
 

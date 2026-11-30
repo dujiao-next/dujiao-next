@@ -15,7 +15,14 @@ import { confirmAction } from '@/utils/confirm'
 import { adminUrl } from '@/utils/adminBase'
 import { formatDate, formatMoney, hasPositiveAmount } from '@/utils/format'
 import { providerTypeLabel as providerTypeLabelMap, paymentChannelTypeLabel as paymentChannelTypeLabelMap, formatFeeRate } from '@/utils/paymentChannelDisplay'
-import { paymentStatusClass, paymentStatusLabel, rechargeStatusLabel } from '@/utils/status'
+import {
+  extractPaymentIPCheck,
+  paymentExceptionLabel as paymentExceptionLabelMap,
+  paymentIPCheckReasonLabel as paymentIPCheckReasonLabelMap,
+  paymentStatusClass,
+  paymentStatusLabel,
+  rechargeStatusLabel,
+} from '@/utils/status'
 
 const props = defineProps<{ modelValue: boolean; recharge: AdminWalletRecharge | null }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; updated: [] }>()
@@ -43,6 +50,8 @@ const canConfirm = computed(() => ['pending', 'expired', 'failed', 'canceled'].i
 const showRefund = computed(() => !refundWindowExpired.value && ['success', 'partially_refunded', 'refunded'].includes(item.value?.status || ''))
 const canRefund = computed(() => showRefund.value && ['success', 'partially_refunded'].includes(item.value?.status || '') && Number(refundableAmount.value) > 0)
 const money = (value?: string | number) => formatMoney(value, item.value?.currency)
+const paymentIPCheck = computed(() => extractPaymentIPCheck(payment.value))
+const paymentIPCheckReason = computed(() => paymentIPCheckReasonLabelMap(t, paymentIPCheck.value))
 const providerTypeLabel = (value?: string) => providerTypeLabelMap(t, value)
 const paymentChannelTypeLabel = (payment: AdminPayment) => paymentChannelTypeLabelMap(t, payment)
 const fetchDetail = async () => {
@@ -207,7 +216,10 @@ const submitManualRefund = async () => {
                     <div class="text-muted-foreground">{{ providerTypeLabel(payment.provider_type) }} / {{ paymentChannelTypeLabel(payment) }}</div>
                   </TableCell>
                   <TableCell class="px-4 py-3 text-xs">
-                    <span class="inline-flex rounded-full border px-2.5 py-1 text-xs" :class="paymentStatusClass(payment.status)">{{ paymentStatusLabel(t, payment.status) }}</span>
+                    <div class="space-y-1">
+                      <span class="inline-flex rounded-full border px-2.5 py-1 text-xs" :class="paymentStatusClass(payment.status)">{{ paymentStatusLabel(t, payment.status) }}</span>
+                      <div v-if="payment.exception_code" class="text-warning">{{ paymentExceptionLabelMap(t, payment.exception_code) }}</div>
+                    </div>
                   </TableCell>
                   <TableCell class="px-4 py-3 text-xs text-muted-foreground">{{ formatFeeRate(payment) }}</TableCell>
                   <TableCell class="px-4 py-3 font-mono text-foreground">{{ formatMoney(payment.amount, payment.currency || item.currency) }}</TableCell>
@@ -256,6 +268,16 @@ const submitManualRefund = async () => {
                     <span class="text-foreground">{{ item.channel_name || '-' }}</span>
                     <span class="inline-flex rounded-full border px-2 py-0.5" :class="paymentStatusClass(payment.status)">{{ paymentStatusLabel(t, payment.status) }}</span>
                     <span class="font-mono text-foreground">{{ formatMoney(payment.amount, payment.currency || item.currency) }}</span>
+                  </div>
+                  <div v-if="payment.exception_code" class="text-warning space-y-0.5">
+                    <div>{{ paymentExceptionLabelMap(t, payment.exception_code) }}</div>
+                    <template v-if="paymentIPCheck && !paymentIPCheck.matched">
+                      <div class="text-muted-foreground">{{ t('admin.payments.ipCheckReason') }}：{{ paymentIPCheckReason }}</div>
+                      <div class="font-mono text-muted-foreground">
+                        {{ t('admin.payments.ipCheckOrderIP') }}：{{ paymentIPCheck.orderIP || t('admin.payments.ipCheckEmpty') }}
+                        · {{ t('admin.payments.ipCheckPayerIP') }}：{{ paymentIPCheck.payerIP || t('admin.payments.ipCheckEmpty') }}
+                      </div>
+                    </template>
                   </div>
                 </div>
               </label>

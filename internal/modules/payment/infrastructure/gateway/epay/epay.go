@@ -39,6 +39,8 @@ const (
 	epayAPIPathV1    = "/mapi.php"
 	epaySubmitPathV2 = "/api/pay/submit"
 	epaySubmitPathV1 = "/submit.php"
+	epayQueryPathV2  = "/api/pay/query"
+	epayQueryPathV1  = "/api.php"
 
 	epayMethodWeb = "web"
 	epayDevicePC  = "pc"
@@ -58,18 +60,36 @@ var (
 // Config 易支付配置
 type Config struct {
 	common.ExchangeRateConfig
-	GatewayURL  string `json:"gateway_url"`         // 网关地址
-	EpayVersion string `json:"epay_version"`        // 版本（v1/v2）
-	MerchantID  string `json:"merchant_id"`         // 商户号
-	MerchantKey string `json:"merchant_key"`        // 商户密钥（v1）
-	PrivateKey  string `json:"private_key"`         // 商户私钥（v2）
-	PublicKey   string `json:"platform_public_key"` // 平台公钥（v2）
-	SignType    string `json:"sign_type"`           // 签名类型
-	APIPath     string `json:"api_path"`            // 接口路径
-	NotifyURL   string `json:"notify_url"`          // 异步通知地址
-	ReturnURL   string `json:"return_url"`          // 同步跳转地址
-	Method      string `json:"method"`              // 支付方式（v2 method）
-	Device      string `json:"device"`              // 设备类型（v1 device）
+	GatewayURL   string `json:"gateway_url"`         // 网关地址
+	EpayVersion  string `json:"epay_version"`        // 版本（v1/v2）
+	MerchantID   string `json:"merchant_id"`         // 商户号
+	MerchantKey  string `json:"merchant_key"`        // 商户密钥（v1）
+	PrivateKey   string `json:"private_key"`         // 商户私钥（v2）
+	PublicKey    string `json:"platform_public_key"` // 平台公钥（v2）
+	SignType     string `json:"sign_type"`           // 签名类型
+	APIPath      string `json:"api_path"`            // 接口路径
+	NotifyURL    string `json:"notify_url"`          // 异步通知地址
+	ReturnURL    string `json:"return_url"`          // 同步跳转地址
+	Method       string `json:"method"`              // 支付方式（v2 method）
+	Device       string `json:"device"`              // 设备类型（v1 device）
+	CheckPayerIP bool   `json:"check_payer_ip"`      // 异步通知成功时是否主动查单校验支付IP与下单IP一致
+}
+
+// QueryInput 易支付订单查询输入
+type QueryInput struct {
+	TradeNo    string
+	OutTradeNo string
+}
+
+// QueryResult 易支付订单查询结果
+type QueryResult struct {
+	TradeNo    string
+	OutTradeNo string
+	Status     int
+	Money      string
+	ClientIP   string
+	Buyer      string
+	Raw        map[string]interface{}
 }
 
 // CreateInput 易支付下单输入
@@ -449,6 +469,261 @@ func IsSupportedChannelType(channelType string) bool {
 	return resolvePayType(channelType) != ""
 }
 
+// QueryOrder 主动查询易支付订单状态与支付信息（含支付用户 IP）。
+func QueryOrder(ctx context.Context, cfg *Config, input QueryInput) (*QueryResult, error) {
+	if cfg == nil {
+		return nil, ErrConfigInvalid
+	}
+	if strings.TrimSpace(cfg.GatewayURL) == "" || strings.TrimSpace(cfg.MerchantID) == "" {
+		return nil, ErrConfigInvalid
+	}
+	if strings.TrimSpace(input.TradeNo) == "" && strings.TrimSpace(input.OutTradeNo) == "" {
+		return nil, ErrConfigInvalid
+	}
+	switch cfg.EpayVersion {
+	case VersionV2:
+		return queryV2(ctx, cfg, input)
+	default:
+		return queryV1(ctx, cfg, input)
+	}
+}
+
+func queryV2(ctx context.Context, cfg *Config, input QueryInput) (*QueryResult, error) {
+	if strings.TrimSpace(cfg.PrivateKey) == "" || strings.TrimSpace(cfg.PublicKey) == "" {
+		return nil, ErrConfigInvalid
+	}
+	params := map[string]string{
+		"pid":       strings.TrimSpace(cfg.MerchantID),
+		"timestamp": strconv.FormatInt(time.Now().Unix(), 10),
+	}
+	if tradeNo := strings.TrimSpace(input.TradeNo); tradeNo != "" {
+		params["trade_no"] = tradeNo
+	} else if outTradeNo := strings.TrimSpace(input.OutTradeNo); outTradeNo != "" {
+		params["out_trade_no"] = outTradeNo
+	}
+	signContent := buildSignContent(params)
+	sign, err := signRSA(signContent, cfg.PrivateKey)
+	if err != nil {
+		return nil, ErrSignatureGenerate
+	}
+	signType := strings.TrimSpace(cfg.SignType)
+	if signType == "" {
+		signType = epaySignTypeRSA
+	}
+	params["sign"] = sign
+	params["sign_type"] = signType
+
+	endpoint := buildEndpoint(cfg.GatewayURL, epayQueryPathV2)
+	respBytes, err := postForm(ctx, endpoint, params)
+	if err != nil {
+		return nil, ErrRequestFailed
+	}
+	respBytes, err = normalizeResponseBody(respBytes)
+	if err != nil {
+		return nil, ErrResponseInvalid
+	}
+	raw, err := decodeJSONMapUseNumber(respBytes)
+	if err != nil {
+		return nil, ErrResponseInvalid
+	}
+
+	code, ok := parseJSONInt(raw["code"])
+	if !ok {
+		return nil, ErrResponseInvalid
+	}
+	if code != 0 {
+		msg := parseJSONString(raw["msg"])
+		return nil, fmt.Errorf("%w: %s", ErrResponseInvalid, msg)
+	}
+
+	respSign := strings.TrimSpace(parseJSONString(raw["sign"]))
+	if respSign == "" {
+		return nil, ErrSignatureInvalid
+	}
+	signParams := extractSignableParams(raw)
+	if err := verifyRSA(buildSignContent(signParams), respSign, cfg.PublicKey); err != nil {
+		return nil, ErrSignatureInvalid
+	}
+
+	if err := verifyQueryOrderOwnership(cfg, input, raw); err != nil {
+		return nil, err
+	}
+
+	status, ok := parseJSONInt(raw["status"])
+	if !ok {
+		return nil, ErrResponseInvalid
+	}
+	return &QueryResult{
+		TradeNo:    strings.TrimSpace(parseJSONString(raw["trade_no"])),
+		OutTradeNo: strings.TrimSpace(parseJSONString(raw["out_trade_no"])),
+		Status:     status,
+		Money:      strings.TrimSpace(parseJSONString(raw["money"])),
+		ClientIP:   strings.TrimSpace(parseJSONString(raw["clientip"])),
+		Buyer:      strings.TrimSpace(parseJSONString(raw["buyer"])),
+		Raw:        raw,
+	}, nil
+}
+
+func queryV1(ctx context.Context, cfg *Config, input QueryInput) (*QueryResult, error) {
+	if strings.TrimSpace(cfg.MerchantKey) == "" {
+		return nil, ErrConfigInvalid
+	}
+	params := map[string]string{
+		"act": "order",
+		"pid": strings.TrimSpace(cfg.MerchantID),
+		"key": strings.TrimSpace(cfg.MerchantKey),
+	}
+	if tradeNo := strings.TrimSpace(input.TradeNo); tradeNo != "" {
+		params["trade_no"] = tradeNo
+	} else if outTradeNo := strings.TrimSpace(input.OutTradeNo); outTradeNo != "" {
+		params["out_trade_no"] = outTradeNo
+	}
+
+	endpoint := buildEndpoint(cfg.GatewayURL, epayQueryPathV1)
+	respBytes, err := getURL(ctx, endpoint, params)
+	if err != nil {
+		return nil, ErrRequestFailed
+	}
+	respBytes, err = normalizeResponseBody(respBytes)
+	if err != nil {
+		return nil, ErrResponseInvalid
+	}
+	raw, err := decodeJSONMapUseNumber(respBytes)
+	if err != nil {
+		return nil, ErrResponseInvalid
+	}
+
+	code, ok := parseJSONInt(raw["code"])
+	if !ok {
+		return nil, ErrResponseInvalid
+	}
+	if code != 1 {
+		msg := parseJSONString(raw["msg"])
+		return nil, fmt.Errorf("%w: %s", ErrResponseInvalid, msg)
+	}
+
+	if err := verifyQueryOrderOwnership(cfg, input, raw); err != nil {
+		return nil, err
+	}
+
+	status, ok := parseJSONInt(raw["status"])
+	if !ok {
+		return nil, ErrResponseInvalid
+	}
+	clientIP := strings.TrimSpace(parseJSONString(raw["clientip"]))
+	if clientIP == "" {
+		clientIP = strings.TrimSpace(parseJSONString(raw["ip"]))
+	}
+	return &QueryResult{
+		TradeNo:    strings.TrimSpace(parseJSONString(raw["trade_no"])),
+		OutTradeNo: strings.TrimSpace(parseJSONString(raw["out_trade_no"])),
+		Status:     status,
+		Money:      strings.TrimSpace(parseJSONString(raw["money"])),
+		ClientIP:   clientIP,
+		Buyer:      strings.TrimSpace(parseJSONString(raw["buyer"])),
+		Raw:        raw,
+	}, nil
+}
+
+func verifyQueryOrderOwnership(cfg *Config, input QueryInput, raw map[string]interface{}) error {
+	if rawPID := strings.TrimSpace(parseJSONString(raw["pid"])); rawPID != "" && rawPID != strings.TrimSpace(cfg.MerchantID) {
+		return ErrResponseInvalid
+	}
+	if wantOutTradeNo := strings.TrimSpace(input.OutTradeNo); wantOutTradeNo != "" {
+		if gotOutTradeNo := strings.TrimSpace(parseJSONString(raw["out_trade_no"])); gotOutTradeNo != "" && gotOutTradeNo != wantOutTradeNo {
+			return ErrResponseInvalid
+		}
+	}
+	if wantTradeNo := strings.TrimSpace(input.TradeNo); wantTradeNo != "" {
+		if gotTradeNo := strings.TrimSpace(parseJSONString(raw["trade_no"])); gotTradeNo != "" && gotTradeNo != wantTradeNo {
+			return ErrResponseInvalid
+		}
+	}
+	return nil
+}
+
+func decodeJSONMapUseNumber(data []byte) (map[string]interface{}, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var raw map[string]interface{}
+	if err := dec.Decode(&raw); err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		return nil, ErrResponseInvalid
+	}
+	return raw, nil
+}
+
+func extractSignableParams(raw map[string]interface{}) map[string]string {
+	params := make(map[string]string, len(raw))
+	for k, v := range raw {
+		if k == "sign" || k == "sign_type" || v == nil {
+			continue
+		}
+		switch v.(type) {
+		case map[string]interface{}, []interface{}:
+			continue
+		}
+		str := parseJSONString(v)
+		if str == "" {
+			continue
+		}
+		params[k] = str
+	}
+	return params
+}
+
+func parseJSONString(val interface{}) string {
+	switch v := val.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case json.Number:
+		return v.String()
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	default:
+		return ""
+	}
+}
+
+func parseJSONInt(val interface{}) (int, bool) {
+	switch v := val.(type) {
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return int(n), true
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return 0, false
+		}
+		n, err := strconv.Atoi(trimmed)
+		if err != nil {
+			return 0, false
+		}
+		return n, true
+	case float64:
+		return int(v), true
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	default:
+		return 0, false
+	}
+}
+
 func buildEndpoint(gatewayURL, apiPath string) string {
 	base := strings.TrimRight(strings.TrimSpace(gatewayURL), "/")
 	path := strings.TrimSpace(apiPath)
@@ -507,6 +782,30 @@ func postForm(ctx context.Context, endpoint string, params map[string]string) ([
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return doRequest(req)
+}
+
+func getURL(ctx context.Context, endpoint string, params map[string]string) ([]byte, error) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	q := parsed.Query()
+	for k, v := range params {
+		if v == "" {
+			continue
+		}
+		q.Set(k, v)
+	}
+	parsed.RawQuery = q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	return doRequest(req)
+}
+
+func doRequest(req *http.Request) ([]byte, error) {
 	req.Header.Set("Accept", "application/json, text/plain, */*")
 	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("Accept-Language", epayHeaderAcceptLanguage)

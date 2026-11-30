@@ -145,7 +145,8 @@ func (s *PaymentService) applyWalletRechargePaymentUpdate(payment *paymentdomain
 		case constants.PaymentStatusExpired:
 			lockedPayment.ExpiredAt = &now
 		}
-		canCredit := status == constants.PaymentStatusSuccess && (input.manualConfirm ||
+		ipMismatch := status == constants.PaymentStatusSuccess && input.payerIPMismatch && !input.manualConfirm
+		canCredit := status == constants.PaymentStatusSuccess && !ipMismatch && (input.manualConfirm ||
 			(recharge.Status == constants.WalletRechargeStatusPending && lockedPayment.ExpiredAt == nil &&
 				(lockedPayment.Status == constants.PaymentStatusPending || lockedPayment.Status == constants.PaymentStatusInitiated)))
 		if canCredit && !strings.EqualFold(strings.TrimSpace(recharge.Currency), currency) {
@@ -163,6 +164,8 @@ func (s *PaymentService) applyWalletRechargePaymentUpdate(payment *paymentdomain
 		if status == constants.PaymentStatusSuccess {
 			if canCredit {
 				lockedPayment.ExceptionCode = ""
+			} else if ipMismatch {
+				lockedPayment.ExceptionCode = constants.PaymentExceptionPayerIPMismatch
 			} else {
 				lockedPayment.ExceptionCode = constants.PaymentExceptionClosedOrderSucceeded
 			}
