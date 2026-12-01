@@ -531,7 +531,9 @@ func (s *Service) SyncConnectionStock(connectionID uint, connMappings []mappingd
 		}
 	}
 
-	syncStartTime := time.Now()
+	// 游标按 UTC 记录并回传：上游库时间戳由 GORM 以 UTC 写入（gormdb NowFunc），
+	// SQLite 按文本比较时间，带上本地时区偏移会让同一时刻的变化永远比游标"更旧"而漏同步。
+	syncStartTime := time.Now().UTC()
 
 	// 批量拉取上游商品（分页）。include_inactive=true 让上游连同已下架商品一起返回，
 	// 下游凭此识别"上游已下架"和"上游已删除"两种状态。

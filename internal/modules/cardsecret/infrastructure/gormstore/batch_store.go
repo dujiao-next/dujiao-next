@@ -84,7 +84,7 @@ func (r *BatchStore) DeleteByProduct(productID uint) error {
 	if productID == 0 {
 		return errors.New("invalid product id")
 	}
-	now := time.Now()
+	now := time.Now().UTC()
 	return r.db.Model(&cardsecretdomain.Batch{}).
 		Where("product_id = ? AND deleted_at IS NULL", productID).
 		Updates(map[string]interface{}{"deleted_at": now, "updated_at": now}).Error
