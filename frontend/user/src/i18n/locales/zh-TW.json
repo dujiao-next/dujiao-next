@@ -620,6 +620,7 @@
     "affiliate": {
       "title": "推廣返利",
       "subtitle": "查看推廣數據與佣金，並提交提現申請",
+      "resellerUnavailable": "目前站點暫不支援推廣返利功能，請在主站使用。",
       "notOpened": "你尚未開通推廣返利，開通後可獲得專屬聯盟ID與推廣連結。",
       "openButton": "立即開通",
       "opening": "開通中...",

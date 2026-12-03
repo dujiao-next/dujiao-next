@@ -146,6 +146,74 @@ func TestRequireMainTenantForResellerConsoleBlocksResellerTenant(t *testing.T) {
 	}
 }
 
+func TestRequireMainTenantBlocksResellerTenantWithMessage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resellerID := uint(9)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		tenant := resellercontract.ResellerTenantContext("shop.example.test", resellerID, 100, "shop.example.test")
+		c.Request = c.Request.WithContext(resellercontract.WithTenantContext(c.Request.Context(), tenant))
+		c.Next()
+	})
+	r.GET("/api/v1/user/affiliate/dashboard", RequireMainTenant("error.affiliate_not_supported_on_reseller_site"), func(c *gin.Context) {
+		c.String(http.StatusOK, "should not run")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/user/affiliate/dashboard", nil)
+	req.Host = "shop.example.test"
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `"status_code":403`) {
+		t.Fatalf("expected forbidden response, body=%s", body)
+	}
+	if !strings.Contains(body, "当前站点暂不支持推广返利功能") {
+		t.Fatalf("expected localized message, body=%s", body)
+	}
+	if strings.Contains(body, "should not run") {
+		t.Fatalf("handler should not run on reseller tenant, body=%s", body)
+	}
+}
+
+func TestRequireMainTenantAllowsMainTenant(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		tenant := resellercontract.MainTenantContext("main.example.test")
+		c.Request = c.Request.WithContext(resellercontract.WithTenantContext(c.Request.Context(), tenant))
+		c.Next()
+	})
+	r.GET("/api/v1/user/affiliate/dashboard", RequireMainTenant("error.affiliate_not_supported_on_reseller_site"), func(c *gin.Context) {
+		c.String(http.StatusOK, "ok")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/user/affiliate/dashboard", nil)
+	req.Host = "main.example.test"
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Body.String() != "ok" {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestRequireMainTenantAllowsRequestWithoutTenant(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/api/v1/user/affiliate/dashboard", RequireMainTenant("error.affiliate_not_supported_on_reseller_site"), func(c *gin.Context) {
+		c.String(http.StatusOK, "ok")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/user/affiliate/dashboard", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Body.String() != "ok" {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
 func TestRequireMainTenantForResellerConsoleAllowsMainTenant(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
