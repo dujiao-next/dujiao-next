@@ -96,7 +96,9 @@ func (r *ProductStore) List(filter productcontract.ListFilter) ([]productdomain.
 	if filter.UpdatedAfter != nil {
 		// 库存变化落在 SKU（人工库存预占/售出）与卡密行上，不会改动商品行本身；
 		// 下游增量同步依赖此过滤，需一并纳入，否则库存变化要等每日全量同步才可见。
-		after := *filter.UpdatedAfter
+		// 游标可能来自下游的本地时区（如 +08:00），而本库时间戳按 UTC 写入；
+		// SQLite 按文本比较，不归一会把同一时刻的变化判成"更旧"而整批漏掉。
+		after := filter.UpdatedAfter.UTC()
 		query = query.Where("(products.updated_at > ? OR "+
 			"EXISTS (SELECT 1 FROM product_skus ps WHERE ps.product_id = products.id AND ps.updated_at > ?) OR "+
 			"EXISTS (SELECT 1 FROM card_secrets cs WHERE cs.product_id = products.id AND cs.updated_at > ?))",
