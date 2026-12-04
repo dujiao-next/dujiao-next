@@ -490,22 +490,28 @@ func extractBinary(archivePath, dest string) error {
 		if err != nil {
 			return fmt.Errorf("create binary: %w", err)
 		}
-		defer out.Close()
 
 		// 用 CopyN 按 header 声明的字节数精确读取：短读会返回 io.EOF，
 		// 从而把「归档声称有 N 字节但实际只给了 M 字节」这种情况暴露成错误而不是静默截断。
 		written, err := io.CopyN(out, tr, header.Size)
 		if err != nil {
+			_ = out.Close()
 			_ = os.Remove(dest)
 			return fmt.Errorf("write binary (%d of %d bytes): %w", written, header.Size, err)
 		}
 		if written != header.Size {
+			_ = out.Close()
 			_ = os.Remove(dest)
 			return fmt.Errorf("short binary extraction: got %d bytes, want %d", written, header.Size)
 		}
 		if err := out.Sync(); err != nil {
+			_ = out.Close()
 			_ = os.Remove(dest)
 			return fmt.Errorf("sync binary: %w", err)
+		}
+		if err := out.Close(); err != nil {
+			_ = os.Remove(dest)
+			return fmt.Errorf("close binary: %w", err)
 		}
 		return nil
 	}

@@ -105,6 +105,7 @@ func (h *Handler) handleEpayCallback(c *gin.Context) bool {
 		return true
 	}
 
+	wasAlreadySuccess := payment.Status == constants.PaymentStatusSuccess
 	updated, err := h.service.HandleSyncCallback(channel, form, nil)
 	if err != nil {
 		log.Warnw("epay_callback_handle_failed", "payment_id", payment.ID, "channel_id", channel.ID, "out_trade_no", outTradeNo, "error", err)
@@ -115,6 +116,36 @@ func (h *Handler) handleEpayCallback(c *gin.Context) bool {
 		})
 		c.String(http.StatusOK, constants.EpayCallbackFail)
 		return true
+	}
+	if !wasAlreadySuccess && updated != nil && updated.ExceptionCode == constants.PaymentExceptionPayerIPMismatch {
+		alertData := jsonmap.JSON{
+			"alert_type":   "epay_payer_ip_mismatch",
+			"alert_level":  "warning",
+			"payment_id":   fmt.Sprintf("%d", payment.ID),
+			"order_id":     fmt.Sprintf("%d", payment.OrderID),
+			"out_trade_no": outTradeNo,
+			"provider":     constants.PaymentProviderEpay,
+			"message":      "易支付下单 IP 与支付 IP 校验未通过，已拒绝完成订单",
+		}
+		var checkInfo map[string]interface{}
+		switch rawCheck := updated.ProviderPayload["payer_ip_check"].(type) {
+		case jsonmap.JSON:
+			checkInfo = rawCheck
+		case map[string]interface{}:
+			checkInfo = rawCheck
+		}
+		if checkInfo != nil {
+			if orderIP, ok := checkInfo["order_ip"].(string); ok && strings.TrimSpace(orderIP) != "" {
+				alertData["order_ip"] = strings.TrimSpace(orderIP)
+			}
+			if payerIP, ok := checkInfo["payer_ip"].(string); ok && strings.TrimSpace(payerIP) != "" {
+				alertData["payer_ip"] = strings.TrimSpace(payerIP)
+			}
+			if reason, ok := checkInfo["reason"].(string); ok && strings.TrimSpace(reason) != "" {
+				alertData["reason"] = strings.TrimSpace(reason)
+			}
+		}
+		h.enqueuePaymentExceptionAlert(c, alertData)
 	}
 	log.Infow("epay_callback_processed", "payment_id", payment.ID, "channel_id", channel.ID, "out_trade_no", outTradeNo, "status", updated.Status)
 	c.String(http.StatusOK, constants.EpayCallbackSuccess)

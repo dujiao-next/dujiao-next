@@ -340,6 +340,9 @@ func (h *AdminHandler) GetAdminPayment(c *gin.Context) {
 }
 
 func redactAdminPayment(payment paymentdomain.Payment) paymentdomain.Payment {
+	if payment.PayerIPCheck == nil {
+		payment.PayerIPCheck = paymentdomain.ExtractPayerIPCheck(payment.ProviderPayload)
+	}
 	payment.ProviderPayload = nil
 	payment.PayURL = ""
 	payment.QRCode = ""

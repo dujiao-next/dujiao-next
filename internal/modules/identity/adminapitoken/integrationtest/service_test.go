@@ -112,12 +112,20 @@ func TestCredentialRechecksOwnerAndExpiry(t *testing.T) {
 			require.Empty(t, newSecret)
 			if change == "password" || change == "enable_2fa" || change == "reset_2fa" {
 				require.Equal(t, "invalidated", items[0].Status)
+				waitNextClockTick()
 				_, replacement, err := service.Create(admin.ID, "replacement", time.Now().Add(time.Hour), nil)
 				require.NoError(t, err)
 				_, _, err = service.Authenticate(replacement)
 				require.NoError(t, err)
 			}
 		})
+	}
+}
+
+func waitNextClockTick() {
+	start := time.Now()
+	for !time.Now().After(start) {
+		time.Sleep(time.Millisecond)
 	}
 }
 

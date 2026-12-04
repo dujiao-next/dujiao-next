@@ -7,6 +7,7 @@ import {
   normalizeResellerProductSettingsPagination,
   normalizeResellerProductSettingForm,
   summarizeEffectivePrice,
+  validateResellerDefaultMarkup,
 } from '../src/utils/resellerProductSettings.ts'
 
 test('pricing mode label keys are stable', () => {
@@ -65,4 +66,19 @@ test('product settings pagination normalizes API pagination payloads', () => {
     normalizeResellerProductSettingsPagination(null, { page: 4, page_size: 20, total: 80, total_page: 4 }),
     { page: 4, page_size: 20, total: 80, total_page: 4 },
   )
+})
+
+test('default markup validation enforces format and max cap', () => {
+  assert.deepEqual(validateResellerDefaultMarkup('0', '25.00'), { ok: true, value: '0' })
+  assert.deepEqual(validateResellerDefaultMarkup(0, '25.00'), { ok: true, value: '0' })
+  assert.deepEqual(validateResellerDefaultMarkup(' 12.5 ', '25.00'), { ok: true, value: '12.5' })
+  assert.deepEqual(validateResellerDefaultMarkup('25.00', '25.00'), { ok: true, value: '25.00' })
+  assert.deepEqual(validateResellerDefaultMarkup('42.75', '0.00'), { ok: true, value: '42.75' })
+  assert.deepEqual(validateResellerDefaultMarkup('99999999.99', ''), { ok: true, value: '99999999.99' })
+
+  assert.deepEqual(validateResellerDefaultMarkup('25.01', '25.00'), { ok: false, errorKey: 'exceeded' })
+
+  for (const bad of ['-1', '2.123', '1e3', '100000000', '', 'abc']) {
+    assert.deepEqual(validateResellerDefaultMarkup(bad, '25.00'), { ok: false, errorKey: 'invalid' })
+  }
 })

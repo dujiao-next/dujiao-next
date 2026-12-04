@@ -297,7 +297,8 @@
     },
     "exclusivePrice": {
       "title": "我的专属价",
-      "hint": "以下商品为你单独设置了一口价，下单时若该价格低于原价与会员价，则按此价格结算",
+      "hint": "以下商品为你单独设置了一口价或专属折扣，下单时若该价格低于原价与会员价，则按此价格结算",
+      "discountOff": "{n}折",
       "unavailable": "商品已下架或不可用",
       "total": "共 {n} 条",
       "showAll": "查看全部（{n}）",
@@ -568,6 +569,7 @@
     "affiliate": {
       "title": "推广返利",
       "subtitle": "查看推广数据与佣金，并提交提现申请",
+      "resellerUnavailable": "当前站点暂不支持推广返利功能，请在主站使用。",
       "notOpened": "你还没有开通推广返利，开通后可获得专属联盟ID与推广链接。",
       "openButton": "立即开通",
       "opening": "开通中...",
@@ -1480,6 +1482,12 @@
       "cards": {
         "defaultMarkup": "默认加价",
         "defaultMarkupDescription": "未单独配置商品时，系统会使用默认加价比例生成分销价。",
+        "defaultMarkupPlaceholder": "0.00",
+        "saveDefaultMarkup": "保存",
+        "savingDefaultMarkup": "保存中...",
+        "defaultMarkupSaveSuccess": "默认加价已更新",
+        "defaultMarkupInvalid": "请输入 0 至 99999999.99 之间的默认加价，最多两位小数",
+        "defaultMarkupExceeded": "默认加价不能超过最高加价上限（{max}%）",
         "maxMarkup": "最高加价",
         "maxMarkupDescription": "封顶为 0 表示不限制；超过后台上限的价格配置会被拒绝保存。",
         "storefront": "分销站",

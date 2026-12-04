@@ -155,7 +155,10 @@ func registerStorefrontRoutes(
 		memberleveltransport.RegisterUserRoutes(user, userMemberLevelHandler)
 		giftCardRedeem := user.Group("", middleware.RateLimitMiddleware(redisClient, giftCardRedeemRule, middleware.KeyByUserIDAndIP))
 		giftcardtransport.RegisterUserRoutes(giftCardRedeem, userGiftCardHandler)
-		affiliatetransport.RegisterUserRoutes(user, affiliateHandler)
+		// 分销子站订单不参与主站推广返佣（见 order_service 的分销定价分支），
+		// 子站不提供推广入口，直接拒绝相关接口，避免生成无效推广链接。
+		affiliateUser := user.Group("", middleware.RequireMainTenant("error.affiliate_not_supported_on_reseller_site"))
+		affiliatetransport.RegisterUserRoutes(affiliateUser, affiliateHandler)
 
 		resellerConsole := user.Group("/reseller")
 		resellerConsole.Use(middleware.RequireMainTenantForResellerConsole())

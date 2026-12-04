@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -23,6 +24,7 @@ import (
 	productgormstore "github.com/dujiao-next/internal/modules/catalog/product/store/gormstore"
 
 	"github.com/dujiao-next/internal/constants"
+	categoryapp "github.com/dujiao-next/internal/modules/catalog/category/application"
 	categorygormstore "github.com/dujiao-next/internal/modules/catalog/category/infrastructure/gormstore"
 	mappingapp "github.com/dujiao-next/internal/modules/catalog/mapping/application"
 	mappingcontract "github.com/dujiao-next/internal/modules/catalog/mapping/contract"
@@ -1053,5 +1055,289 @@ func TestImportUpstreamProductPrefersUpstreamSlug(t *testing.T) {
 		if tc.want == "" && !strings.HasPrefix(product.Slug, "upstream-") {
 			t.Fatalf("upstream %d: expected fallback slug, got %q", tc.upstreamID, product.Slug)
 		}
+	}
+}
+
+func TestBatchImportByCategoryUsesServerFilterWhenSupported(t *testing.T) {
+	var categoryCalls int32
+	var queryMu sync.Mutex
+	var seenCategoryQueries []string
+	svc, db, mapping, cleanup := setupMappingWithUpstreamHandler(t,
+		"file:batch_import_server_cat_filter?mode=memory&cache=shared",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/upstream/categories":
+				atomic.AddInt32(&categoryCalls, 1)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok":                      true,
+					"product_category_filter": true,
+					"categories": []upstream.UpstreamCategory{
+						{ID: 9, Slug: "filtered-cat", Name: jsonmap.JSON{"zh-CN": "过滤分类"}},
+					},
+				})
+			case "/api/v1/upstream/products":
+				queryMu.Lock()
+				seenCategoryQueries = append(seenCategoryQueries, r.URL.Query().Get("category_id"))
+				queryMu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok":          true,
+					"category_id": 9,
+					"items": []upstream.UpstreamProduct{{
+						ID:              910,
+						Slug:            "filtered-cat-item",
+						Title:           jsonmap.JSON{"zh-CN": "分类商品"},
+						PriceAmount:     "10.00",
+						Currency:        "CNY",
+						FulfillmentType: constants.FulfillmentTypeAuto,
+						IsActive:        true,
+						CategoryID:      9,
+						SKUs: []upstream.UpstreamSKU{
+							{ID: 911, SKUCode: "SKU-F", PriceAmount: "10.00", IsActive: true},
+						},
+					}},
+					"total":     1,
+					"page":      1,
+					"page_size": 200,
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		},
+	)
+	defer cleanup()
+	svc.SetCategoryCreator(categoryapp.NewService(categorygormstore.NewCategoryStore(db)))
+
+	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, true, 0)
+	if err != nil {
+		t.Fatalf("BatchImportByCategory returned error: %v", err)
+	}
+	if result.Total != 1 || result.SuccessCount != 1 || result.CategoryID == 0 || result.CategoryName != "过滤分类" {
+		t.Fatalf("unexpected batch import result: %+v", result)
+	}
+	if calls := atomic.LoadInt32(&categoryCalls); calls != 1 {
+		t.Fatalf("expected ListCategories to be called once, got %d", calls)
+	}
+	queryMu.Lock()
+	queries := append([]string(nil), seenCategoryQueries...)
+	queryMu.Unlock()
+	if len(queries) != 1 || queries[0] != "9" {
+		t.Fatalf("expected category_id=9 query, got %v", queries)
+	}
+	var cat categorydomain.Category
+	if err := db.First(&cat, result.CategoryID).Error; err != nil {
+		t.Fatalf("expected auto-created category %d: %v", result.CategoryID, err)
+	}
+}
+
+func TestBatchImportByCategoryFallsBackWhenServerFilterUnsupported(t *testing.T) {
+	var sawCategoryQuery atomic.Bool
+	svc, _, mapping, cleanup := setupMappingWithUpstreamHandler(t,
+		"file:batch_import_cat_filter_fallback?mode=memory&cache=shared",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/upstream/categories":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok":                      true,
+					"product_category_filter": false,
+					"categories": []upstream.UpstreamCategory{
+						{ID: 9, Slug: "cat-9", Name: jsonmap.JSON{"zh-CN": "九"}},
+						{ID: 10, Slug: "cat-10", Name: jsonmap.JSON{"zh-CN": "十"}},
+					},
+				})
+			case "/api/v1/upstream/products":
+				if r.URL.Query().Has("category_id") {
+					sawCategoryQuery.Store(true)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok": true,
+					"items": []upstream.UpstreamProduct{
+						{
+							ID:              920,
+							Slug:            "cat-9-item",
+							Title:           jsonmap.JSON{"zh-CN": "目标商品"},
+							PriceAmount:     "10.00",
+							Currency:        "CNY",
+							FulfillmentType: constants.FulfillmentTypeAuto,
+							IsActive:        true,
+							CategoryID:      9,
+							SKUs:            []upstream.UpstreamSKU{{ID: 921, SKUCode: "SKU-9", PriceAmount: "10.00", IsActive: true}},
+						},
+						{
+							ID:              922,
+							Slug:            "cat-10-item",
+							Title:           jsonmap.JSON{"zh-CN": "其他商品"},
+							PriceAmount:     "10.00",
+							Currency:        "CNY",
+							FulfillmentType: constants.FulfillmentTypeAuto,
+							IsActive:        true,
+							CategoryID:      10,
+							SKUs:            []upstream.UpstreamSKU{{ID: 923, SKUCode: "SKU-10", PriceAmount: "10.00", IsActive: true}},
+						},
+					},
+					"total":     2,
+					"page":      1,
+					"page_size": 200,
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		},
+	)
+	defer cleanup()
+
+	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, false, 1)
+	if err != nil {
+		t.Fatalf("BatchImportByCategory returned error: %v", err)
+	}
+	if sawCategoryQuery.Load() {
+		t.Fatal("did not expect category_id query when ProductCategoryFilter is false")
+	}
+	if result.Total != 1 || result.SuccessCount != 1 {
+		t.Fatalf("expected only category 9 product imported (1/1), got %+v", result)
+	}
+}
+
+func TestBatchImportByCategoryUncategorizedNeverSendsCategoryQuery(t *testing.T) {
+	var sawCategoryQuery atomic.Bool
+	svc, _, mapping, cleanup := setupMappingWithUpstreamHandler(t,
+		"file:batch_import_uncategorized_no_query?mode=memory&cache=shared",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/upstream/categories":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok":                      true,
+					"product_category_filter": true,
+					"categories":              []upstream.UpstreamCategory{},
+				})
+			case "/api/v1/upstream/products":
+				if r.URL.Query().Has("category_id") {
+					sawCategoryQuery.Store(true)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok": true,
+					"items": []upstream.UpstreamProduct{{
+						ID:              930,
+						Slug:            "uncat-item",
+						Title:           jsonmap.JSON{"zh-CN": "未分类商品"},
+						PriceAmount:     "10.00",
+						Currency:        "CNY",
+						FulfillmentType: constants.FulfillmentTypeAuto,
+						IsActive:        true,
+						CategoryID:      0,
+						SKUs:            []upstream.UpstreamSKU{{ID: 931, SKUCode: "SKU-0", PriceAmount: "10.00", IsActive: true}},
+					}},
+					"total":     1,
+					"page":      1,
+					"page_size": 200,
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		},
+	)
+	defer cleanup()
+
+	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 0, false, 1)
+	if err != nil {
+		t.Fatalf("BatchImportByCategory returned error: %v", err)
+	}
+	if sawCategoryQuery.Load() {
+		t.Fatal("did not expect category_id query when upstreamCategoryID == 0")
+	}
+	if result.Total != 1 || result.SuccessCount != 1 {
+		t.Fatalf("expected 1/1 uncategorized product imported, got %+v", result)
+	}
+}
+
+func TestBatchImportByCategoryStillFiltersLocallyWhenUpstreamIgnoresFilter(t *testing.T) {
+	svc, _, mapping, cleanup := setupMappingWithUpstreamHandler(t,
+		"file:batch_import_local_filter_guard?mode=memory&cache=shared",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/upstream/categories":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok":                      true,
+					"product_category_filter": true,
+					"categories": []upstream.UpstreamCategory{
+						{ID: 9, Slug: "cat-9", Name: jsonmap.JSON{"zh-CN": "九"}},
+					},
+				})
+			case "/api/v1/upstream/products":
+				// 模拟宣称支持过滤但未回声 category_id 且混杂返回其他分类的商品
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok": true,
+					"items": []upstream.UpstreamProduct{
+						{
+							ID:              940,
+							Slug:            "cat-9-match",
+							Title:           jsonmap.JSON{"zh-CN": "命中商品"},
+							PriceAmount:     "10.00",
+							Currency:        "CNY",
+							FulfillmentType: constants.FulfillmentTypeAuto,
+							IsActive:        true,
+							CategoryID:      9,
+							SKUs:            []upstream.UpstreamSKU{{ID: 941, SKUCode: "SKU-941", PriceAmount: "10.00", IsActive: true}},
+						},
+						{
+							ID:              942,
+							Slug:            "cat-11-noise",
+							Title:           jsonmap.JSON{"zh-CN": "越界商品"},
+							PriceAmount:     "10.00",
+							Currency:        "CNY",
+							FulfillmentType: constants.FulfillmentTypeAuto,
+							IsActive:        true,
+							CategoryID:      11,
+							SKUs:            []upstream.UpstreamSKU{{ID: 943, SKUCode: "SKU-943", PriceAmount: "10.00", IsActive: true}},
+						},
+					},
+					"total":     2,
+					"page":      1,
+					"page_size": 200,
+				})
+			default:
+				http.NotFound(w, r)
+			}
+		},
+	)
+	defer cleanup()
+
+	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, false, 1)
+	if err != nil {
+		t.Fatalf("BatchImportByCategory returned error: %v", err)
+	}
+	if result.Total != 1 || result.SuccessCount != 1 {
+		t.Fatalf("expected local filter guard to keep only category 9 (1/1), got %+v", result)
+	}
+}
+
+func TestBatchImportByCategoryFailsFastWhenRequiredCategoryTreeFails(t *testing.T) {
+	var productCalls int32
+	svc, _, mapping, cleanup := setupMappingWithUpstreamHandler(t,
+		"file:batch_import_cat_fail_fast?mode=memory&cache=shared",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/api/v1/upstream/categories":
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error_code":"internal_error","error_message":"boom"}`))
+			case "/api/v1/upstream/products":
+				atomic.AddInt32(&productCalls, 1)
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "items": []upstream.UpstreamProduct{}, "total": 0})
+			default:
+				http.NotFound(w, r)
+			}
+		},
+	)
+	defer cleanup()
+
+	if _, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, true, 0); err == nil {
+		t.Fatal("expected error when autoCreateCategory requires categories and ListCategories fails")
+	}
+	if calls := atomic.LoadInt32(&productCalls); calls != 0 {
+		t.Fatalf("expected fail-fast without scanning upstream products, got %d ListProducts calls", calls)
 	}
 }

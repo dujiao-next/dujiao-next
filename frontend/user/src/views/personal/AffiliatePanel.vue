@@ -1,5 +1,11 @@
 <template>
-  <div class="space-y-6">
+  <div v-if="appStore.isResellerTenant" class="rounded-2xl border bg-card p-7 shadow-sm">
+    <PanelHeading :title="t('personalCenter.affiliate.title')" :description="t('personalCenter.affiliate.subtitle')" :icon="Megaphone" />
+    <Alert class="mt-5" :class="pageAlertToneClass('warning')">
+      <AlertDescription>{{ t('personalCenter.affiliate.resellerUnavailable') }}</AlertDescription>
+    </Alert>
+  </div>
+  <div v-else class="space-y-6">
     <div class="rounded-2xl border bg-card p-7 shadow-sm">
       <PanelHeading :title="t('personalCenter.affiliate.title')" :description="t('personalCenter.affiliate.subtitle')" :icon="Megaphone">
         <template #actions>
@@ -345,6 +351,11 @@ const initialize = async () => {
   loading.value = true
   panelAlert.value = null
   await appStore.loadConfig()
+  // 分销子站不提供推广返利，直接展示提示，不请求 AFF 接口（后端也会拒绝）。
+  if (appStore.isResellerTenant) {
+    loading.value = false
+    return
+  }
   await loadDashboard()
   await reloadOpenedData()
   loading.value = false

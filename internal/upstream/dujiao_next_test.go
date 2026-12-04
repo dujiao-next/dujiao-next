@@ -198,3 +198,57 @@ func TestDownloadImageRestrictsHostAndSize(t *testing.T) {
 		t.Fatal("oversized image must be rejected")
 	}
 }
+
+func TestCategoryFilterCapabilityAndListProductsQuery(t *testing.T) {
+	disableRequestPacing(t)
+
+	var seenQueries []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/upstream/categories":
+			_, _ = w.Write([]byte(`{"ok":true,"categories":[{"id":9,"slug":"games"}],"product_category_filter":true}`))
+		case "/api/v1/upstream/products":
+			seenQueries = append(seenQueries, r.URL.RawQuery)
+			if r.URL.Query().Get("category_id") == "9" {
+				_, _ = w.Write([]byte(`{"ok":true,"items":[{"id":1,"category_id":9}],"total":1,"page":1,"page_size":50,"category_id":9}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"items":[],"total":0,"page":1,"page_size":50}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	adapter := NewDujiaoNextAdapter(&siteconnectiondomain.Connection{BaseURL: server.URL}, t.TempDir())
+	cats, err := adapter.ListCategories(context.Background())
+	if err != nil {
+		t.Fatalf("ListCategories failed: %v", err)
+	}
+	if !cats.Supported || !cats.ProductCategoryFilter || len(cats.Categories) != 1 || cats.Categories[0].ID != 9 {
+		t.Fatalf("unexpected category result: %+v", cats)
+	}
+
+	filtered, err := adapter.ListProducts(context.Background(), ListProductsOpts{Page: 1, PageSize: 50, CategoryID: 9})
+	if err != nil {
+		t.Fatalf("ListProducts with CategoryID failed: %v", err)
+	}
+	if filtered.CategoryID != 9 || len(filtered.Items) != 1 {
+		t.Fatalf("unexpected filtered product result: %+v", filtered)
+	}
+
+	if _, err := adapter.ListProducts(context.Background(), ListProductsOpts{Page: 1, PageSize: 50}); err != nil {
+		t.Fatalf("ListProducts without CategoryID failed: %v", err)
+	}
+
+	if len(seenQueries) != 2 {
+		t.Fatalf("expected 2 product requests, got %v", seenQueries)
+	}
+	if !strings.Contains(seenQueries[0], "category_id=9") {
+		t.Fatalf("expected category_id=9 in query, got %q", seenQueries[0])
+	}
+	if strings.Contains(seenQueries[1], "category_id") {
+		t.Fatalf("did not expect category_id when CategoryID is 0, got %q", seenQueries[1])
+	}
+}

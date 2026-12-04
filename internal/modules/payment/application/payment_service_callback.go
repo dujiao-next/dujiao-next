@@ -40,6 +40,10 @@ type PaymentCallbackInput struct {
 	// 它允许把仍未支付（待支付或已被超时取消）的订单恢复为已支付并继续履约，
 	// 同时保留金额/币种校验，且欠付时直接拒绝而不是悄悄转入余额。
 	manualConfirm bool
+
+	// payerIPMismatch 表示异步成功回调主动查单后检测到支付 IP 与下单 IP 不一致（或任一侧缺失）。
+	// 仅由 HandleSyncCallback 设置，用于记账已收款但阻断履约并标记风控异常。
+	payerIPMismatch bool
 }
 
 func (s *PaymentService) HandleCallback(input PaymentCallbackInput) (*paymentdomain.Payment, error) {
@@ -327,7 +331,8 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 			return ErrPaymentAmountMismatch
 		}
 
-		canFulfillOrder := status == constants.PaymentStatusSuccess && orderOpen && !underpaid
+		ipMismatch := status == constants.PaymentStatusSuccess && input.payerIPMismatch && !manualRecover
+		canFulfillOrder := status == constants.PaymentStatusSuccess && orderOpen && !underpaid && !ipMismatch
 		if manualRecover && !canFulfillOrder {
 			return orderapp.ErrOrderStatusInvalid
 		}
@@ -342,6 +347,8 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 				lockedPayment.PaidAt = &paidAt
 			}
 			switch {
+			case ipMismatch:
+				lockedPayment.ExceptionCode = constants.PaymentExceptionPayerIPMismatch
 			case underpaid:
 				lockedPayment.ExceptionCode = constants.PaymentExceptionUnderpaidSucceeded
 			case lockedPayment.SupersededAt != nil:
@@ -391,7 +398,7 @@ func (s *PaymentService) applyPaymentUpdate(payment *paymentdomain.Payment, orde
 			}
 			orderPaid = true
 		}
-		if underpaid {
+		if underpaid && !ipMismatch {
 			// 订单不履约，但用户的钱不能吞：转入余额，用户可用余额补齐后重新支付。
 			if err := s.creditUnderpaidToWallet(tx, lockedOrder, lockedPayment, coveredOnlineAmount, requiredOnlineAmount); err != nil {
 				return err

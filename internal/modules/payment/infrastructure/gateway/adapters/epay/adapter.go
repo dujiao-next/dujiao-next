@@ -23,18 +23,19 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// epayAdapter 是 epay 网关的 paymentcontract.GatewayProvider + paymentcontract.GatewayCallbackVerifier 实现。
-// epay 没有主动查询 API，callback 是同步 form POST（不是 JSON webhook），
+// epayAdapter 是 epay 网关的 paymentcontract.GatewayProvider + paymentcontract.GatewayCallbackVerifier + paymentcontract.GatewayPayerIPChecker 实现。
+// epay 不在管理端通用 CapturePayment 中走 GatewayCapturer，callback 是同步 form POST（不是 JSON webhook），
 // 所以**不**实现 paymentcontract.GatewayCapturer 和 paymentcontract.GatewayWebhooker。
 type epayAdapter struct{}
 
 // NewEpayAdapter 实例化 epay adapter。
 func NewEpayAdapter() paymentcontract.GatewayProvider { return &epayAdapter{} }
 
-// 编译期断言 epayAdapter 实现了 paymentcontract.GatewayProvider 和 paymentcontract.GatewayCallbackVerifier。
+// 编译期断言 epayAdapter 实现了 paymentcontract.GatewayProvider、GatewayCallbackVerifier 和 GatewayPayerIPChecker。
 var (
 	_ paymentcontract.GatewayProvider         = (*epayAdapter)(nil)
 	_ paymentcontract.GatewayCallbackVerifier = (*epayAdapter)(nil)
+	_ paymentcontract.GatewayPayerIPChecker   = (*epayAdapter)(nil)
 )
 
 // Type 返回 provider 标识。
@@ -267,6 +268,45 @@ func (a *epayAdapter) VerifyCallback(raw jsonmap.JSON, form map[string][]string,
 		Currency:    "CNY",
 		PaidAt:      nil, // epay callback 不带付款时间字段
 		Payload:     gatewaycommon.FormToJSON(form),
+	}, nil
+}
+
+// RequiresPayerIPCheck 返回当前易支付渠道是否开启下单与支付 IP 一致性校验。
+func (a *epayAdapter) RequiresPayerIPCheck(raw jsonmap.JSON) bool {
+	cfg, err := epay.ParseConfig(raw)
+	if err != nil || cfg == nil {
+		return false
+	}
+	return cfg.CheckPayerIP
+}
+
+// QueryPayerIP 主动查询易支付订单状态与付款人 IP。
+func (a *epayAdapter) QueryPayerIP(ctx context.Context, raw jsonmap.JSON, input paymentcontract.GatewayPayerIPCheckInput) (*paymentcontract.GatewayPayerIPCheckResult, error) {
+	cfg, err := a.parseConfig(raw)
+	if err != nil {
+		return nil, err
+	}
+	res, err := epay.QueryOrder(ctx, cfg, epay.QueryInput{
+		OutTradeNo: strings.TrimSpace(input.OrderNo),
+		TradeNo:    strings.TrimSpace(input.ProviderRef),
+	})
+	if err != nil {
+		return nil, mapEpayError(err)
+	}
+	var amount money.Amount
+	if moneyStr := strings.TrimSpace(res.Money); moneyStr != "" {
+		d, parseErr := decimal.NewFromString(moneyStr)
+		if parseErr != nil {
+			return nil, fmt.Errorf("%w: invalid epay query money %q", paymentcontract.ErrGatewayResponseInvalid, res.Money)
+		}
+		amount = money.FromDecimal(d)
+	}
+	return &paymentcontract.GatewayPayerIPCheckResult{
+		Paid:        res.Status == 1,
+		PayerIP:     strings.TrimSpace(res.ClientIP),
+		ProviderRef: strings.TrimSpace(res.TradeNo),
+		Amount:      amount,
+		Raw:         jsonmap.JSON(res.Raw),
 	}, nil
 }
 
