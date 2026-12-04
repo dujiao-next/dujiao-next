@@ -3,6 +3,7 @@ package gormdb
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -100,5 +101,16 @@ func TestSQLiteReadPoolDoesNotBlockOnOpenWriteTransaction(t *testing.T) {
 
 	if err := DB.Clauses(dbresolver.Read).Exec("INSERT INTO items (id) VALUES (3)").Error; err == nil {
 		t.Fatal("write through read pool succeeded, want query_only error")
+	}
+}
+
+func closeDBForTest(db *gorm.DB, readDB *sql.DB) {
+	if readDB != nil {
+		_ = readDB.Close()
+	}
+	if db != nil {
+		if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
+			_ = sqlDB.Close()
+		}
 	}
 }

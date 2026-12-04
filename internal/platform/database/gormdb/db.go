@@ -136,14 +136,3 @@ func applyDBPool(sqlDB *sql.DB, pool DBPoolConfig) {
 		sqlDB.SetConnMaxIdleTime(time.Duration(pool.ConnMaxIdleTimeSeconds) * time.Second)
 	}
 }
-
-func closeDBForTest(db *gorm.DB, readDB *sql.DB) {
-	if readDB != nil {
-		_ = readDB.Close()
-	}
-	if db != nil {
-		if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
-			_ = sqlDB.Close()
-		}
-	}
-}
