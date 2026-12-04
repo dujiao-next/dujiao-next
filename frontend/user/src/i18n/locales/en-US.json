@@ -620,6 +620,7 @@
     "affiliate": {
       "title": "Affiliate Center",
       "subtitle": "Track referrals and commissions, then submit withdraw requests",
+      "resellerUnavailable": "Affiliate rewards are not available on this site. Please use the main site.",
       "notOpened": "Affiliate is not enabled for your account yet. Open it to get your unique affiliate ID and promotion URL.",
       "openButton": "Open Affiliate",
       "opening": "Opening...",

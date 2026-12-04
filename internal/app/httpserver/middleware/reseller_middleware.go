@@ -37,10 +37,16 @@ func ResellerTenantMiddleware(resolver ResellerTenantResolver) gin.HandlerFunc {
 }
 
 func RequireMainTenantForResellerConsole() gin.HandlerFunc {
+	return RequireMainTenant("error.forbidden")
+}
+
+// RequireMainTenant 拒绝分销子站请求，用于仅在主站提供的能力（如推广返利）。
+// messageKey 为该场景下返回给用户的提示文案 key。
+func RequireMainTenant(messageKey string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tenant, ok := resellercontract.TenantFromContext(c.Request.Context())
-		if ok && tenant.ResellerID != nil && !tenant.IsMain && !tenant.Unavailable {
-			msg := i18n.T(i18n.ResolveLocale(c), "error.forbidden")
+		if ok && tenant.IsReseller() {
+			msg := i18n.T(i18n.ResolveLocale(c), messageKey)
 			response.Forbidden(c, msg)
 			c.Abort()
 			return

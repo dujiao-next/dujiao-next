@@ -568,6 +568,7 @@
     "affiliate": {
       "title": "推广返利",
       "subtitle": "查看推广数据与佣金，并提交提现申请",
+      "resellerUnavailable": "当前站点暂不支持推广返利功能，请在主站使用。",
       "notOpened": "你还没有开通推广返利，开通后可获得专属联盟ID与推广链接。",
       "openButton": "立即开通",
       "opening": "开通中...",

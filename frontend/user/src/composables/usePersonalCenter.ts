@@ -9,6 +9,7 @@ import { useUserProfileStore } from '../stores/userProfile'
 import type { PublicMemberLevel } from '../api'
 import { useLocalized } from './useProduct'
 import { formatSkuSpecValues } from '../utils/sku'
+import { filterVisiblePersonalSections } from '../utils/tenantFeature'
 
 export type PersonalSection = 'overview' | 'profile' | 'security' | 'orders' | 'wallet' | 'giftCard' | 'affiliate' | 'reseller' | 'api'
 
@@ -53,7 +54,10 @@ export function usePersonalCenter(sectionGetter: () => PersonalSection) {
 
   const canAccessResellerConsole = computed(() => appStore.canAccessResellerConsole)
   const visibleSectionItems = computed(() => {
-    return sectionItems.filter((item) => item.key !== 'reseller' || canAccessResellerConsole.value)
+    return filterVisiblePersonalSections(sectionItems, {
+      isResellerTenant: appStore.isResellerTenant,
+      canAccessResellerConsole: canAccessResellerConsole.value,
+    })
   })
   const currentSection = computed<PersonalSection>(() => {
     if (sectionGetter() === 'reseller' && !canAccessResellerConsole.value) {
