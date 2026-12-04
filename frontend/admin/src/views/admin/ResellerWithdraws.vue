@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
@@ -52,6 +52,29 @@ const filters = reactive({
 })
 const rejectForm = reactive({
   reason: '',
+})
+const payForm = reactive({
+  fee: '0',
+})
+const showPayDialog = ref(false)
+const payTarget = ref<AdminResellerWithdraw | null>(null)
+
+const payAmountNumber = computed(() => Number(payTarget.value?.amount || 0))
+const payFeeNumber = computed(() => {
+  const raw = String(payForm.fee ?? '').trim()
+  if (raw === '') return 0
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) ? parsed : Number.NaN
+})
+const payActualAmount = computed(() => {
+  const fee = payFeeNumber.value
+  if (!Number.isFinite(fee)) return '-'
+  return (payAmountNumber.value - fee).toFixed(2)
+})
+const payFeeInvalid = computed(() => {
+  const fee = payFeeNumber.value
+  if (!Number.isFinite(fee) || fee < 0) return true
+  return fee >= payAmountNumber.value
 })
 
 const queryString = (value: unknown) => (Array.isArray(value) ? value[0] : value)
@@ -154,12 +177,19 @@ const rejectWithdraw = async () => {
   }
 }
 
-const payWithdraw = async (row: AdminResellerWithdraw) => {
-  const confirmed = await confirmAction({ description: t('admin.resellerWithdraws.actions.payConfirm', { id: row.id }) })
-  if (!confirmed) return
+const openPayDialog = (row: AdminResellerWithdraw) => {
+  payTarget.value = row
+  payForm.fee = '0'
+  showPayDialog.value = true
+}
+
+const submitPay = async () => {
+  const row = payTarget.value
+  if (!row || payFeeInvalid.value || operating.value) return
   operating.value = true
   try {
-    await adminAPI.payResellerWithdraw(row.id)
+    await adminAPI.payResellerWithdraw(row.id, { fee_amount: payFeeNumber.value.toFixed(2) })
+    showPayDialog.value = false
     notifySuccess(t('admin.resellerWithdraws.actions.paySuccess'))
     await fetchRows(pagination.value.page)
   } catch (err: any) {
@@ -264,7 +294,12 @@ onMounted(() => {
                   <span class="ml-1 font-mono text-muted-foreground">/ R#{{ item.reseller_id }}</span>
                 </div>
               </TableCell>
-              <TableCell class="px-6 py-4 font-mono text-xs text-foreground">{{ item.amount || '0.00' }}</TableCell>
+              <TableCell class="px-6 py-4 font-mono text-xs text-foreground">
+                <div>{{ item.amount || '0.00' }}</div>
+                <div v-if="Number(item.fee_amount || 0) > 0" class="mt-0.5 text-muted-foreground">
+                  {{ t('admin.resellerWithdraws.table.fee') }} {{ item.fee_amount }} / {{ t('admin.resellerWithdraws.table.actual') }} {{ item.actual_amount }}
+                </div>
+              </TableCell>
               <TableCell class="px-6 py-4 font-mono text-xs text-muted-foreground">{{ item.currency || '-' }}</TableCell>
               <TableCell class="min-w-[100px] px-6 py-4 text-xs text-foreground break-words">{{ item.channel || '-' }}</TableCell>
               <TableCell class="min-w-[180px] px-6 py-4 text-xs text-muted-foreground break-all">{{ item.account || '-' }}</TableCell>
@@ -292,7 +327,7 @@ onMounted(() => {
                   <Button
                     size="sm"
                     :disabled="operating || item.status !== RESELLER_WITHDRAW_STATUS_PENDING"
-                    @click="payWithdraw(item)"
+                    @click="openPayDialog(item)"
                   >
                     {{ t('admin.resellerWithdraws.actions.pay') }}
                   </Button>
@@ -328,6 +363,30 @@ onMounted(() => {
             <Button variant="outline" @click="showRejectDialog = false">{{ t('admin.common.cancel') }}</Button>
             <Button variant="destructive" :disabled="operating" @click="rejectWithdraw">
               {{ t('admin.resellerWithdraws.actions.reject') }}
+            </Button>
+          </div>
+        </div>
+      </DialogScrollContent>
+    </Dialog>
+    <Dialog v-model:open="showPayDialog">
+      <DialogScrollContent class="w-[calc(100vw-1rem)] max-w-md p-4 sm:p-6">
+        <DialogHeader>
+          <DialogTitle>{{ t('admin.resellerWithdraws.actions.payDialogTitle') }} #{{ payTarget?.id || '-' }}</DialogTitle>
+        </DialogHeader>
+        <div class="space-y-4">
+          <div class="grid gap-2">
+            <Label>{{ t('admin.resellerWithdraws.actions.feeLabel') }}</Label>
+            <Input v-model="payForm.fee" type="number" inputmode="decimal" min="0" step="0.01" />
+            <p v-if="payFeeInvalid" class="text-xs text-destructive">{{ t('admin.resellerWithdraws.actions.feeInvalid') }}</p>
+          </div>
+          <div class="flex items-center justify-between text-sm">
+            <span class="text-muted-foreground">{{ t('admin.resellerWithdraws.actions.actualAmount') }}</span>
+            <span class="font-mono">{{ payActualAmount }} {{ payTarget?.currency || '' }}</span>
+          </div>
+          <div class="flex justify-end gap-2">
+            <Button variant="outline" @click="showPayDialog = false">{{ t('admin.common.cancel') }}</Button>
+            <Button :disabled="operating || payFeeInvalid" @click="submitPay">
+              {{ t('admin.resellerWithdraws.actions.paySubmit') }}
             </Button>
           </div>
         </div>
