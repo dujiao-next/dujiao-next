@@ -191,13 +191,43 @@ func (s *Service) BatchImportByCategory(
 		return nil, mappingcontract.ErrUpstreamProductNoCategory
 	}
 
-	// 分页拉取上游所有商品，筛选属于目标分类的
-	allProducts, err := listAllUpstreamProducts(context.Background(), adapter)
+	// 确定本地分类 ID
+	categoryID := localCategoryID
+	categoryName := ""
+
+	// 分类树既用于判断是否支持服务端按分类过滤，也用于自动建分类与分类加价算价；
+	// 当 upstreamCategoryID > 0 时先拉一次并复用结果，避免后续重复请求。
+	needCatMap := (autoCreateCategory && categoryID == 0) || len(conn.CategoryMarkups) > 0
+	var (
+		catResult *upstream.CategoryListResult
+		catErr    error
+		catMap    map[uint]upstream.UpstreamCategory
+	)
+	if upstreamCategoryID > 0 {
+		catCtx, catCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		catResult, catErr = adapter.ListCategories(catCtx)
+		catCancel()
+		if needCatMap {
+			if catErr != nil {
+				return nil, fmt.Errorf("fetch upstream categories: %w", catErr)
+			}
+			if catResult == nil || !catResult.Supported {
+				return nil, fmt.Errorf("fetch upstream categories: %w", errors.New("upstream does not support categories"))
+			}
+		}
+	}
+
+	var products []upstream.UpstreamProduct
+	if upstreamCategoryID > 0 && catErr == nil && catResult != nil && catResult.ProductCategoryFilter {
+		products, err = listUpstreamProductsByCategory(context.Background(), adapter, upstreamCategoryID)
+	} else {
+		products, err = listAllUpstreamProducts(context.Background(), adapter)
+	}
 	if err != nil {
 		return nil, err
 	}
 	var targetProducts []upstream.UpstreamProduct
-	for _, p := range allProducts {
+	for _, p := range products {
 		if p.CategoryID == upstreamCategoryID {
 			targetProducts = append(targetProducts, p)
 		}
@@ -207,22 +237,22 @@ func (s *Service) BatchImportByCategory(
 		return &BatchImportByCategoryResult{Total: 0, SuccessCount: 0}, nil
 	}
 
-	// 确定本地分类 ID
-	categoryID := localCategoryID
-	categoryName := ""
-
-	// 分类树只拉这一次：自动创建要用它，配了分类加价的连接算价也要用它。
-	// 之前只在自动创建分支里拉，其他情况每个商品各自拉一遍，200 个商品就是 200 次请求。
-	needCatMap := (autoCreateCategory && categoryID == 0) || len(conn.CategoryMarkups) > 0
-	var catMap map[uint]upstream.UpstreamCategory
 	if needCatMap {
-		catCtx, catCancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer catCancel()
-		fetched, catErr := s.fetchUpstreamCategoryMap(catCtx, adapter)
-		if catErr != nil {
-			return nil, fmt.Errorf("fetch upstream categories: %w", catErr)
+		if upstreamCategoryID == 0 {
+			catCtx, catCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			catResult, catErr = adapter.ListCategories(catCtx)
+			catCancel()
+			if catErr != nil {
+				return nil, fmt.Errorf("fetch upstream categories: %w", catErr)
+			}
+			if catResult == nil || !catResult.Supported {
+				return nil, fmt.Errorf("fetch upstream categories: %w", errors.New("upstream does not support categories"))
+			}
 		}
-		catMap = fetched
+		catMap = make(map[uint]upstream.UpstreamCategory, len(catResult.Categories))
+		for _, c := range catResult.Categories {
+			catMap[c.ID] = c
+		}
 	}
 
 	if autoCreateCategory && categoryID == 0 {
@@ -238,7 +268,7 @@ func (s *Service) BatchImportByCategory(
 		}
 	}
 
-	// 逐个导入。这里的商品来自上面的一次全量扫描，已经带齐 SKU/内容/图片，
+	// 逐个导入。这里的商品来自上面的列表拉取，已经带齐 SKU/内容/图片，
 	// 直接复用，避免每个商品再发一次 GetProduct 触发上游限流。
 	result := &BatchImportByCategoryResult{
 		Total:        len(targetProducts),

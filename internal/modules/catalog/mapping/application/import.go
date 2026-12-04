@@ -749,6 +749,15 @@ const upstreamProductPageSize = 200
 // 旧版上游会把 page_size 压到 50，所以不能拿"返回条数 < 请求条数"直接判定最后一页，
 // 要先看响应里的总数和 page_size 回声，否则商品多的站点只会拉到第一页。
 func listAllUpstreamProducts(ctx context.Context, adapter upstream.Adapter) ([]upstream.UpstreamProduct, error) {
+	return listUpstreamProducts(ctx, adapter, 0)
+}
+
+// listUpstreamProductsByCategory 逐页拉取指定上游分类下的商品。
+func listUpstreamProductsByCategory(ctx context.Context, adapter upstream.Adapter, categoryID uint) ([]upstream.UpstreamProduct, error) {
+	return listUpstreamProducts(ctx, adapter, categoryID)
+}
+
+func listUpstreamProducts(ctx context.Context, adapter upstream.Adapter, categoryID uint) ([]upstream.UpstreamProduct, error) {
 	products := make([]upstream.UpstreamProduct, 0)
 	seen := make(map[uint]struct{})
 	for page := 1; page <= maxUpstreamProductPages; page++ {
@@ -756,12 +765,19 @@ func listAllUpstreamProducts(ctx context.Context, adapter upstream.Adapter) ([]u
 		// 30 秒会被 Retry-After 等待吃光、导致整次翻转以 429 失败。
 		pageCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		result, err := adapter.ListProducts(pageCtx, upstream.ListProductsOpts{
-			Page:     page,
-			PageSize: upstreamProductPageSize,
+			Page:       page,
+			PageSize:   upstreamProductPageSize,
+			CategoryID: categoryID,
 		})
 		cancel()
 		if err != nil {
 			return nil, fmt.Errorf("fetch upstream products page %d: %w", page, err)
+		}
+		if page == 1 && categoryID != 0 && result.CategoryID != categoryID {
+			logger.Warnw("upstream_category_filter_not_echoed",
+				"requested_category_id", categoryID,
+				"echoed_category_id", result.CategoryID,
+			)
 		}
 		if len(result.Items) == 0 {
 			// 翻页期间上游可能刚好新增/下架商品，导致 total 与实际可翻到的数量不一致，

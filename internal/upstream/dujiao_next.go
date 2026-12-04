@@ -175,10 +175,9 @@ func (a *DujiaoNextAdapter) Ping(ctx context.Context) (*PingResult, error) {
 // ListCategories 拉取上游分类列表
 func (a *DujiaoNextAdapter) ListCategories(ctx context.Context) (*CategoryListResult, error) {
 	var result struct {
-		OK                        bool               `json:"ok"`
-		Categories                []UpstreamCategory `json:"categories"`
-		ProductCategoryFilter     bool               `json:"product_category_filter"`
-		ProductUpdatedAfterFilter bool               `json:"product_updated_after_filter"`
+		OK                    bool               `json:"ok"`
+		Categories            []UpstreamCategory `json:"categories"`
+		ProductCategoryFilter bool               `json:"product_category_filter"`
 	}
 	if err := a.doRequest(ctx, http.MethodGet, "/api/v1/upstream/categories", nil, &result); err != nil {
 		// 旧版上游不支持分类 API，返回空列表
@@ -190,8 +189,7 @@ func (a *DujiaoNextAdapter) ListCategories(ctx context.Context) (*CategoryListRe
 	}
 	return &CategoryListResult{
 		Supported: true, Categories: result.Categories,
-		ProductCategoryFilter:     result.ProductCategoryFilter,
-		ProductUpdatedAfterFilter: result.ProductUpdatedAfterFilter,
+		ProductCategoryFilter: result.ProductCategoryFilter,
 	}, nil
 }
 

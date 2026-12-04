@@ -49,10 +49,12 @@ type pagedProductsAdapter struct {
 	ignorePage    bool
 	clampPageSize int
 	calls         int
+	categoryIDs   []uint
 }
 
 func (a *pagedProductsAdapter) ListProducts(_ context.Context, opts upstream.ListProductsOpts) (*upstream.ProductListResult, error) {
 	a.calls++
+	a.categoryIDs = append(a.categoryIDs, opts.CategoryID)
 	page := opts.Page
 	if a.ignorePage {
 		page = 1
@@ -63,12 +65,16 @@ func (a *pagedProductsAdapter) ListProducts(_ context.Context, opts upstream.Lis
 	}
 	var items []upstream.UpstreamProduct
 	for id := (page-1)*pageSize + 1; id <= a.total && len(items) < pageSize; id++ {
-		items = append(items, upstream.UpstreamProduct{ID: uint(id), CategoryID: uint(id % 3)})
+		catID := uint(id % 3)
+		if opts.CategoryID != 0 {
+			catID = opts.CategoryID
+		}
+		items = append(items, upstream.UpstreamProduct{ID: uint(id), CategoryID: catID})
 	}
 	if a.ignorePage {
-		return &upstream.ProductListResult{Total: 1 << 30, Items: items, Page: page, PageSize: pageSize}, nil
+		return &upstream.ProductListResult{Total: 1 << 30, Items: items, CategoryID: opts.CategoryID, Page: page, PageSize: pageSize}, nil
 	}
-	return &upstream.ProductListResult{Total: a.total, Items: items, Page: page, PageSize: pageSize}, nil
+	return &upstream.ProductListResult{Total: a.total, Items: items, CategoryID: opts.CategoryID, Page: page, PageSize: pageSize}, nil
 }
 
 func TestListAllUpstreamProductsWalksEveryPage(t *testing.T) {
@@ -79,6 +85,22 @@ func TestListAllUpstreamProductsWalksEveryPage(t *testing.T) {
 	}
 	if len(products) != 120 || adapter.calls != 1 {
 		t.Fatalf("expected 120 products in 1 call, got %d in %d", len(products), adapter.calls)
+	}
+}
+
+func TestListUpstreamProductsByCategoryPassesCategoryIDAcrossPages(t *testing.T) {
+	adapter := &pagedProductsAdapter{total: 120, clampPageSize: 50}
+	products, err := listUpstreamProductsByCategory(context.Background(), adapter, 9)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(products) != 120 || adapter.calls != 3 {
+		t.Fatalf("expected 120 products in 3 calls, got %d in %d", len(products), adapter.calls)
+	}
+	for i, catID := range adapter.categoryIDs {
+		if catID != 9 {
+			t.Fatalf("page %d call expected CategoryID=9, got %d", i+1, catID)
+		}
 	}
 }
 

@@ -95,10 +95,9 @@ type UpstreamCategory struct {
 
 // CategoryListResult 分类列表结果
 type CategoryListResult struct {
-	Supported                 bool               `json:"supported"`
-	Categories                []UpstreamCategory `json:"categories"`
-	ProductCategoryFilter     bool               `json:"product_category_filter"`
-	ProductUpdatedAfterFilter bool               `json:"product_updated_after_filter"`
+	Supported             bool               `json:"supported"`
+	Categories            []UpstreamCategory `json:"categories"`
+	ProductCategoryFilter bool               `json:"product_category_filter"`
 }
 
 // UpstreamSKU 上游 SKU 信息
