@@ -74,9 +74,9 @@ func TestSiteDefaultThemeNormalized(t *testing.T) {
 		input interface{}
 		want  string
 	}{
-		{"missing", nil, constants.SiteThemeDark},
-		{"invalid", "blue", constants.SiteThemeDark},
-		{"non-string", 1, constants.SiteThemeDark},
+		{"missing", nil, constants.SiteThemeLight},
+		{"invalid", "blue", constants.SiteThemeLight},
+		{"non-string", 1, constants.SiteThemeLight},
 		{"light", "light", constants.SiteThemeLight},
 		{"system", "system", constants.SiteThemeSystem},
 		{"dark", "dark", constants.SiteThemeDark},

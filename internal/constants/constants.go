@@ -546,7 +546,7 @@ const (
 	SiteThemeSystem  = "system"
 	SiteThemeLight   = "light"
 	SiteThemeDark    = "dark"
-	SiteThemeDefault = SiteThemeDark
+	SiteThemeDefault = SiteThemeLight
 )
 
 // 站点语言常量
