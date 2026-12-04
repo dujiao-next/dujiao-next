@@ -65,7 +65,17 @@
         </TableHeader>
         <TableBody>
           <TableRow v-for="item in withdraws" :key="item.id">
-            <TableCell class="px-4 py-3 text-right tabular-nums text-xs text-foreground">{{ formatResellerConsoleAmount(item.amount, item.currency) }}</TableCell>
+            <TableCell class="px-4 py-3 text-right tabular-nums text-xs text-foreground">
+              <div>{{ formatResellerConsoleAmount(item.amount, item.currency) }}</div>
+              <template v-if="Number(item.fee_amount || 0) > 0">
+                <div class="mt-0.5 text-muted-foreground">
+                  {{ t('personalCenter.reseller.withdrawTable.fee') }}：{{ formatResellerConsoleAmount(item.fee_amount || '0', item.currency) }}
+                </div>
+                <div class="text-muted-foreground">
+                  {{ t('personalCenter.reseller.withdrawTable.actual') }}：{{ formatResellerConsoleAmount(item.actual_amount || item.amount, item.currency) }}
+                </div>
+              </template>
+            </TableCell>
             <TableCell class="px-4 py-3 text-xs text-foreground">{{ item.channel }}</TableCell>
             <TableCell class="px-4 py-3">
               <ResellerStatusBadge :label="withdrawStatusLabel(item.status)" :tone="withdrawTone(item.status)" />

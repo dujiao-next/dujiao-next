@@ -398,6 +398,8 @@ export interface ResellerLedgerData {
 export interface ResellerWithdrawData {
     id: number
     amount: string
+    fee_amount?: string
+    actual_amount?: string
     currency: string
     channel: string
     account: string

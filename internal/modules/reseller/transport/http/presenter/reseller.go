@@ -42,6 +42,8 @@ type ResellerLedgerResp struct {
 type ResellerWithdrawResp struct {
 	ID           uint       `json:"id"`
 	Amount       string     `json:"amount"`
+	FeeAmount    string     `json:"fee_amount"`
+	ActualAmount string     `json:"actual_amount"`
 	Currency     string     `json:"currency"`
 	Channel      string     `json:"channel"`
 	Account      string     `json:"account"`
@@ -597,6 +599,8 @@ func NewResellerWithdrawResp(row *resellerdomain.WithdrawRequest) ResellerWithdr
 	return ResellerWithdrawResp{
 		ID:           row.ID,
 		Amount:       row.Amount.String(),
+		FeeAmount:    row.FeeAmount.String(),
+		ActualAmount: row.Amount.Decimal.Sub(row.FeeAmount.Decimal).String(),
 		Currency:     row.Currency,
 		Channel:      row.Channel,
 		Account:      row.Account,
