@@ -31,6 +31,7 @@ export type {
     ResellerDomainData,
     ResellerManagementSnapshotData,
     ResellerApplyPayload,
+    ResellerDefaultMarkupPayload,
     ResellerCustomDomainPayload,
     ResellerLocalizedText,
     ResellerSiteConfigPayload,

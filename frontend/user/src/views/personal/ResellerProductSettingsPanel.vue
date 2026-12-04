@@ -431,5 +431,18 @@ const resetProductRule = async () => {
   }
 }
 
+const reload = async () => {
+  await loadRows(pagination.page)
+  if (editing.value) {
+    const refreshed = rows.value.find((row) => row.product.id === editing.value?.product.id)
+    if (refreshed) {
+      editing.value = refreshed
+    }
+    schedulePreview()
+  }
+}
+
+defineExpose({ reload })
+
 onMounted(() => loadRows(1))
 </script>

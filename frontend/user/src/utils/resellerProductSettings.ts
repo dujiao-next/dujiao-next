@@ -193,3 +193,32 @@ export const getResellerRuleSourceLabelKey = (source?: string) => {
   if (source === 'profile') return 'defaultRule'
   return 'unknownRule'
 }
+
+const DEFAULT_MARKUP_PATTERN = /^[0-9]{1,8}(\.[0-9]{1,2})?$/
+
+const parseMarkupBasisPoints = (value: string | number): number | null => {
+  const normalized = String(value ?? '').trim()
+  if (!DEFAULT_MARKUP_PATTERN.test(normalized)) return null
+  const [intPart, fracPart = ''] = normalized.split('.')
+  return Number(intPart) * 100 + Number(fracPart.padEnd(2, '0'))
+}
+
+export type ResellerDefaultMarkupValidation =
+  | { ok: true; value: string }
+  | { ok: false; errorKey: 'invalid' | 'exceeded' }
+
+export const validateResellerDefaultMarkup = (
+  raw: string | number,
+  maxMarkupPercent?: string | number | null,
+): ResellerDefaultMarkupValidation => {
+  const value = String(raw ?? '').trim()
+  const valueBp = parseMarkupBasisPoints(value)
+  if (valueBp === null) {
+    return { ok: false, errorKey: 'invalid' }
+  }
+  const maxBp = parseMarkupBasisPoints(maxMarkupPercent ?? '')
+  if (maxBp !== null && maxBp > 0 && valueBp > maxBp) {
+    return { ok: false, errorKey: 'exceeded' }
+  }
+  return { ok: true, value }
+}

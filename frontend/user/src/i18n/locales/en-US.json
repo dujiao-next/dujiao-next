@@ -1534,6 +1534,12 @@
       "cards": {
         "defaultMarkup": "Default markup",
         "defaultMarkupDescription": "Products without individual rules use the default markup to generate reseller prices.",
+        "defaultMarkupPlaceholder": "0.00",
+        "saveDefaultMarkup": "Save",
+        "savingDefaultMarkup": "Saving...",
+        "defaultMarkupSaveSuccess": "Default markup updated",
+        "defaultMarkupInvalid": "Enter a default markup from 0 to 99999999.99 with up to two decimal places",
+        "defaultMarkupExceeded": "Default markup cannot exceed the max markup limit ({max}%)",
         "maxMarkup": "Max markup",
         "maxMarkupDescription": "A cap of 0 means unlimited; pricing above the admin limit will be rejected.",
         "storefront": "Storefront",
