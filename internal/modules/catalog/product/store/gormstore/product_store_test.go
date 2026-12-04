@@ -28,7 +28,9 @@ import (
 func setupProductStoreTest(t *testing.T) (*ProductStore, *gorm.DB) {
 	t.Helper()
 	dsn := fmt.Sprintf("file:product_repository_test_%d?mode=memory&cache=shared", time.Now().UnixNano())
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
+		NowFunc: func() time.Time { return time.Now().UTC() },
+	})
 	if err != nil {
 		t.Fatalf("open sqlite failed: %v", err)
 	}
