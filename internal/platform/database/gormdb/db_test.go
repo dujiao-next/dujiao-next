@@ -50,12 +50,21 @@ func TestReleaseGORMLoggerDoesNotExposeQueryParameters(t *testing.T) {
 
 func TestSQLiteReadPoolDoesNotBlockOnOpenWriteTransaction(t *testing.T) {
 	previous := DB
-	t.Cleanup(func() { DB = previous })
+	previousReadDB := sqliteReadDB
+	t.Cleanup(func() {
+		DB = previous
+		sqliteReadDB = previousReadDB
+	})
 
 	dsn := filepath.Join(t.TempDir(), "readpool.db")
 	if err := InitDB("sqlite", dsn, DBPoolConfig{MaxOpenConns: 1, MaxIdleConns: 1}, "release"); err != nil {
 		t.Fatalf("InitDB: %v", err)
 	}
+	openedDB := DB
+	openedReadDB := sqliteReadDB
+	t.Cleanup(func() {
+		closeDBForTest(openedDB, openedReadDB)
+	})
 	if err := DB.Exec("CREATE TABLE items (id INTEGER PRIMARY KEY)").Error; err != nil {
 		t.Fatalf("create table: %v", err)
 	}

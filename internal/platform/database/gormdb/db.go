@@ -15,7 +15,10 @@ import (
 	"gorm.io/plugin/dbresolver"
 )
 
-var DB *gorm.DB
+var (
+	DB           *gorm.DB
+	sqliteReadDB *sql.DB
+)
 
 // sqliteReadConns 是 SQLite 只读连接池大小。WAL 下读不阻塞写，写连接数仍由 pool.MaxOpenConns（默认 1）控制。
 const sqliteReadConns = 8
@@ -30,6 +33,7 @@ type DBPoolConfig struct {
 
 // InitDB 初始化数据库连接
 func InitDB(driver, dsn string, pool DBPoolConfig, mode string) error {
+	sqliteReadDB = nil
 	var err error
 	normalized := strings.ToLower(strings.TrimSpace(driver))
 	var dialector gorm.Dialector
@@ -80,6 +84,7 @@ func useSQLiteReadPool(db *gorm.DB, dsn string, pool DBPoolConfig) error {
 	}
 	pool.MaxOpenConns, pool.MaxIdleConns = sqliteReadConns, sqliteReadConns
 	applyDBPool(readDB, pool)
+	sqliteReadDB = readDB
 	return db.Use(dbresolver.Register(dbresolver.Config{
 		Replicas: []gorm.Dialector{sqlite.Dialector{Conn: readDB}},
 	}))
@@ -129,5 +134,16 @@ func applyDBPool(sqlDB *sql.DB, pool DBPoolConfig) {
 	}
 	if pool.ConnMaxIdleTimeSeconds > 0 {
 		sqlDB.SetConnMaxIdleTime(time.Duration(pool.ConnMaxIdleTimeSeconds) * time.Second)
+	}
+}
+
+func closeDBForTest(db *gorm.DB, readDB *sql.DB) {
+	if readDB != nil {
+		_ = readDB.Close()
+	}
+	if db != nil {
+		if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
+			_ = sqlDB.Close()
+		}
 	}
 }

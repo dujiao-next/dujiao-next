@@ -3,6 +3,7 @@ package selfupdate
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/dujiao-next/internal/version"
@@ -22,15 +23,19 @@ func TestDetectBlocksSourceBuild(t *testing.T) {
 	if c.BlockReason == BlockNone {
 		t.Error("blocked capability must carry a reason code")
 	}
-	// 容器内跑测试时会先命中容器判定，两种原因码都算正确
-	if c.BlockReason != BlockSourceBuild && c.BlockReason != BlockContainer {
-		t.Errorf("BlockReason = %q, want source_build (or container in CI)", c.BlockReason)
+	// 容器内或非 linux/darwin 环境跑测试时会先命中对应环境判定
+	if c.BlockReason != BlockSourceBuild && c.BlockReason != BlockContainer &&
+		!(runtime.GOOS != "linux" && runtime.GOOS != "darwin" && c.BlockReason == BlockUnsupportedOS) {
+		t.Errorf("BlockReason = %q, want source_build (or container/unsupported_os)", c.BlockReason)
 	}
 }
 
 // TestDetectReleaseBuild release 产物在非容器环境下应当放行，
 // 并带上平台归档名与可执行文件路径。
 func TestDetectReleaseBuild(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("self-update release capability only targets linux and darwin")
+	}
 	if InContainer() {
 		t.Skip("running inside a container; self-update is intentionally blocked there")
 	}
@@ -149,6 +154,9 @@ func TestDirWritable(t *testing.T) {
 		t.Error("temp dir should be writable")
 	}
 
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX 0500 directory mode bits are not enforced on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("running as root; permission bits do not restrict access")
 	}
