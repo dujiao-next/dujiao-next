@@ -2,7 +2,6 @@ import { userApi } from './client'
 import type {
     ResellerApplyPayload,
     ResellerCustomDomainPayload,
-    ResellerDefaultMarkupPayload,
     ResellerOrderListParams,
     ResellerOrderStatsParams,
     ResellerProductSettingUpdatePayload,
@@ -12,7 +11,6 @@ import type {
 
 export const resellerAPI = {
     managementProfile: () => userApi.get('/reseller/profile'),
-    updateDefaultMarkup: (data: ResellerDefaultMarkupPayload) => userApi.put('/reseller/profile/default-markup', data),
     apply: (data: ResellerApplyPayload) => userApi.post('/reseller/apply', data),
     domains: () => userApi.get('/reseller/domains'),
     submitDomain: (data: ResellerCustomDomainPayload) => userApi.post('/reseller/domains', data),

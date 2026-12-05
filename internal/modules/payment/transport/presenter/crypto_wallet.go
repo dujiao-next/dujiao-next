@@ -29,6 +29,7 @@ func (info CryptoWalletInfo) HasAny() bool {
 //   - bepusdt:   data.token            (地址)  / data.actual_amount
 //   - epusdt:    data.receive_address  (地址)  / data.actual_amount
 //   - dujiaopay: pay_address           (地址)  / payable_amount / chain / token_id
+//   - binancepay: binance_uid         (收款 Binance ID) / pay_amount（含唯一尾数）/ pay_currency；chain 固定为 binancepay
 //   - tokenpay:  暂不支持（包未解析地址），保留扩展位
 func ExtractCryptoWalletInfo(providerType, interactionMode string, payload jsonmap.JSON) CryptoWalletInfo {
 	if strings.ToLower(strings.TrimSpace(interactionMode)) != constants.PaymentInteractionQR {
@@ -67,6 +68,16 @@ func ExtractCryptoWalletInfo(providerType, interactionMode string, payload jsonm
 				readPayloadString(payload, "data", "token_id"),
 			),
 		}
+	case constants.PaymentProviderBinancePay:
+		info := CryptoWalletInfo{
+			Address:     readPayloadString(payload, "binance_uid"),
+			ChainAmount: readPayloadString(payload, "pay_amount"),
+			TokenID:     readPayloadString(payload, "pay_currency"),
+		}
+		if info.HasAny() {
+			info.Chain = constants.PaymentChannelTypeBinancePay
+		}
+		return info
 	default:
 		return CryptoWalletInfo{}
 	}

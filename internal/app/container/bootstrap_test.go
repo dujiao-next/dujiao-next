@@ -24,6 +24,7 @@ func TestNewPaymentProviderRegistryRegistersEveryAdapter(t *testing.T) {
 		{name: "dujiaopay", providerType: constants.PaymentProviderDujiaoPay, channelType: "fallback-channel", wantType: "dujiaopay:"},
 		{name: "tokenpay", providerType: constants.PaymentProviderTokenpay, channelType: "fallback-channel", wantType: "tokenpay:"},
 		{name: "okpay", providerType: constants.PaymentProviderOkpay, channelType: "fallback-channel", wantType: "okpay:"},
+		{name: "binancepay", providerType: constants.PaymentProviderBinancePay, channelType: constants.PaymentChannelTypeBinancePay, wantType: "binancepay:"},
 	}
 
 	for _, test := range tests {

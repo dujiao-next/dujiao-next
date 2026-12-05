@@ -72,6 +72,7 @@ export function useRechargeOrderDetail() {
       eth: 'Ethereum',
       bsc: 'BNB Smart Chain',
       polygon: 'Polygon',
+      binancepay: 'Binance Pay',
     }
     return labels[normalized] || value
   }
@@ -87,7 +88,7 @@ export function useRechargeOrderDetail() {
       details.push({ key: 'amount', label: t('payment.cryptoAmount'), value: cryptoChainAmount.value })
     }
     if (cryptoWalletAddress.value) {
-      details.push({ key: 'wallet_address', label: t('payment.walletAddress'), value: cryptoWalletAddress.value })
+      details.push({ key: 'wallet_address', label: t(cryptoChain.value.trim().toLowerCase() === 'binancepay' ? 'payment.binanceId' : 'payment.walletAddress'), value: cryptoWalletAddress.value })
     }
     return details
   })

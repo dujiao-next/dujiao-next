@@ -168,6 +168,16 @@ const tokenpayConfig = reactive({
   base_currency: 'CNY',
 })
 
+const binancepayConfig = reactive({
+  api_key: '',
+  api_secret: '',
+  binance_uid: '',
+  receive_link: '',
+  currency: 'USDT',
+  exchange_rate: '',
+  api_base: '',
+})
+
 const okpayConfig = reactive({
   gateway_url: 'https://api.okaypay.me/shop',
   merchant_id: '',
@@ -285,6 +295,9 @@ const interactionModeOptions = computed(() => {
       { value: 'qr', label: 'admin.paymentChannels.interactionModes.qr' },
       { value: 'redirect', label: 'admin.paymentChannels.interactionModes.redirect' },
     ]
+  }
+  if (form.provider_type === 'binancepay') {
+    return [{ value: 'qr', label: 'admin.paymentChannels.interactionModes.qr' }]
   }
   if (form.provider_type === 'okpay') {
     return [
@@ -441,6 +454,16 @@ const resetTokenpayConfig = () => {
   tokenpayConfig.base_currency = 'CNY'
 }
 
+const resetBinancePayConfig = () => {
+  binancepayConfig.api_key = ''
+  binancepayConfig.api_secret = ''
+  binancepayConfig.binance_uid = ''
+  binancepayConfig.receive_link = ''
+  binancepayConfig.currency = 'USDT'
+  binancepayConfig.exchange_rate = ''
+  binancepayConfig.api_base = ''
+}
+
 const resetOkpayConfig = () => {
   okpayConfig.gateway_url = 'https://api.okaypay.me/shop'
   okpayConfig.merchant_id = ''
@@ -472,6 +495,7 @@ const resetAllConfigs = () => {
   resetBepusdtConfig()
   resetEpusdtConfig()
   resetTokenpayConfig()
+  resetBinancePayConfig()
   resetOkpayConfig()
   resetDujiaoPayConfig()
 }
@@ -586,6 +610,20 @@ const applyTokenpayConfig = (raw: Record<string, unknown>) => {
   tokenpayConfig.notify_url = String(raw.notify_url || '')
   tokenpayConfig.redirect_url = String(raw.redirect_url || '')
   tokenpayConfig.base_currency = String(raw.base_currency || 'CNY')
+}
+
+const applyBinancePayConfig = (raw: Record<string, unknown>) => {
+  const readString = (key: string, fallback = '') => {
+    const value = raw[key]
+    return value === undefined || value === null ? fallback : String(value)
+  }
+  binancepayConfig.api_key = readString('api_key')
+  binancepayConfig.api_secret = readString('api_secret')
+  binancepayConfig.binance_uid = readString('binance_uid')
+  binancepayConfig.receive_link = readString('receive_link')
+  binancepayConfig.currency = readString('currency', 'USDT') || 'USDT'
+  binancepayConfig.exchange_rate = readString('exchange_rate')
+  binancepayConfig.api_base = readString('api_base')
 }
 
 const applyOkpayConfig = (raw: Record<string, unknown>) => {
@@ -799,6 +837,24 @@ const buildTokenpayConfig = () => {
   return config
 }
 
+const buildBinancePayConfig = () => {
+  const config: Record<string, unknown> = {}
+  const setIfNotEmpty = (key: string, value: string) => {
+    const trimmed = String(value || '').trim()
+    if (trimmed !== '') {
+      config[key] = trimmed
+    }
+  }
+  setIfNotEmpty('api_key', binancepayConfig.api_key)
+  setIfNotEmpty('api_secret', binancepayConfig.api_secret)
+  setIfNotEmpty('binance_uid', binancepayConfig.binance_uid)
+  setIfNotEmpty('receive_link', binancepayConfig.receive_link)
+  config.currency = String(binancepayConfig.currency || '').trim().toUpperCase() || 'USDT'
+  setIfNotEmpty('exchange_rate', binancepayConfig.exchange_rate)
+  setIfNotEmpty('api_base', binancepayConfig.api_base)
+  return config
+}
+
 const buildOkpayConfig = () => {
   const config: Record<string, unknown> = {}
   const setIfNotEmpty = (key: string, value: string) => {
@@ -894,6 +950,8 @@ watch(
       }
     } else if (value === 'tokenpay') {
       form.channel_type = 'usdt'
+    } else if (value === 'binancepay') {
+      form.channel_type = 'binancepay'
     }
     const allowedInteractionModes = interactionModeOptions.value.map((item) => item.value)
     if (!allowedInteractionModes.includes(form.interaction_mode)) {
@@ -1057,6 +1115,7 @@ watch(
           applyBepusdtConfig(channel.config_json)
           applyEpusdtConfig(channel.config_json)
           applyTokenpayConfig(channel.config_json)
+          applyBinancePayConfig(channel.config_json)
           applyOkpayConfig(channel.config_json)
           applyDujiaoPayConfig(channel.config_json)
           if (channel.provider_type === 'okpay' && !String(form.channel_type || '').trim()) {
@@ -1178,6 +1237,15 @@ const handleSubmit = async () => {
       ...configJson,
       ...buildTokenpayConfig(),
     }
+  } else if (form.provider_type === 'binancepay') {
+    // 可选项可被清空：先删除旧值，build 只在非空时写回；同时清理旧版外部网关模式遗留的字段。
+    for (const key of ['exchange_rate', 'receive_link', 'api_base', 'gateway_url', 'amount_precision', 'account_id', 'order_timeout', 'notify_url', 'return_url']) {
+      delete configJson[key]
+    }
+    configJson = {
+      ...configJson,
+      ...buildBinancePayConfig(),
+    }
   } else if (form.provider_type === 'okpay') {
     delete configJson.exchange_rate
     configJson = {
@@ -1211,6 +1279,8 @@ const handleSubmit = async () => {
     channel_type:
       form.provider_type === 'tokenpay'
         ? 'usdt'
+        : form.provider_type === 'binancepay'
+          ? 'binancepay'
         : form.provider_type === 'bepusdt'
           ? resolveBepusdtChannelType()
           : form.provider_type === 'epusdt'
@@ -1283,10 +1353,11 @@ const closeModal = () => {
                 <SelectItem value="epusdt">{{ t('admin.paymentChannels.providerTypes.epusdt') }}</SelectItem>
                 <SelectItem value="okpay">{{ t('admin.paymentChannels.providerTypes.okpay') }}</SelectItem>
                 <SelectItem value="tokenpay">{{ t('admin.paymentChannels.providerTypes.tokenpay') }}</SelectItem>
+                <SelectItem value="binancepay">{{ t('admin.paymentChannels.providerTypes.binancepay') }}</SelectItem>
               </SelectContent>
             </Select>
           </div>
-          <div v-if="form.provider_type !== 'tokenpay' && form.provider_type !== 'bepusdt' && form.provider_type !== 'epusdt' && form.provider_type !== 'dujiaopay'" class="min-w-0">
+          <div v-if="form.provider_type !== 'tokenpay' && form.provider_type !== 'binancepay' && form.provider_type !== 'bepusdt' && form.provider_type !== 'epusdt' && form.provider_type !== 'dujiaopay'" class="min-w-0">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.channelType') }}</label>
             <Select v-model="form.channel_type">
               <SelectTrigger class="h-9 w-full">
@@ -1811,6 +1882,41 @@ const closeModal = () => {
             </div>
           </div>
           <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.tokenpayHint') }}</div>
+        </div>
+
+        <div v-if="form.provider_type === 'binancepay'" class="min-w-0 rounded-xl border border-border bg-muted/20 p-4 overflow-hidden">
+          <div class="text-sm font-semibold text-foreground mb-3">{{ t('admin.paymentChannels.modal.binancepaySection') }}</div>
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2 [&>*]:min-w-0">
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.binancepayApiKey') }}</label>
+              <Input v-model="binancepayConfig.api_key" :placeholder="t('admin.paymentChannels.modal.binancepayApiKeyPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.binancepayApiSecret') }}</label>
+              <Input v-model="binancepayConfig.api_secret" :placeholder="t('admin.paymentChannels.modal.binancepayApiSecretPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.binancepayUid') }}</label>
+              <Input v-model="binancepayConfig.binance_uid" :placeholder="t('admin.paymentChannels.modal.binancepayUidPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.binancepayCurrency') }}</label>
+              <Input v-model="binancepayConfig.currency" :placeholder="t('admin.paymentChannels.modal.binancepayCurrencyPlaceholder')" />
+            </div>
+            <div class="min-w-0 md:col-span-2">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.binancepayReceiveLink') }}</label>
+              <Input v-model="binancepayConfig.receive_link" :placeholder="t('admin.paymentChannels.modal.binancepayReceiveLinkPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.binancepayExchangeRate') }}</label>
+              <Input v-model="binancepayConfig.exchange_rate" :placeholder="t('admin.paymentChannels.modal.binancepayExchangeRatePlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.binancepayApiBase') }}</label>
+              <Input v-model="binancepayConfig.api_base" :placeholder="t('admin.paymentChannels.modal.binancepayApiBasePlaceholder')" />
+            </div>
+          </div>
+          <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.binancepayHint') }}</div>
         </div>
 
         <div v-if="form.provider_type === 'okpay'" class="min-w-0 rounded-xl border border-border bg-muted/20 p-4 overflow-hidden">

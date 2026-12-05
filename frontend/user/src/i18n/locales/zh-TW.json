@@ -349,8 +349,7 @@
     },
     "exclusivePrice": {
       "title": "我的專屬價",
-      "hint": "以下商品為你單獨設定了一口價或專屬折扣，下單時若該價格低於原價與會員價，則按此價格結算",
-      "discountOff": "{n}折",
+      "hint": "以下商品為你單獨設定了一口價，下單時若該價格低於原價與會員價，則按此價格結算",
       "unavailable": "商品已下架或不可用",
       "total": "共 {n} 筆",
       "showAll": "查看全部（{n}）",
@@ -621,7 +620,6 @@
     "affiliate": {
       "title": "推廣返利",
       "subtitle": "查看推廣數據與佣金，並提交提現申請",
-      "resellerUnavailable": "目前站點暫不支援推廣返利功能，請在主站使用。",
       "notOpened": "你尚未開通推廣返利，開通後可獲得專屬聯盟ID與推廣連結。",
       "openButton": "立即開通",
       "opening": "開通中...",
@@ -1327,6 +1325,7 @@
     "copyFailed": "複製失敗，請重試",
     "qrCodeLabel": "二維碼內容",
     "walletAddress": "錢包地址",
+    "binanceId": "收款 Binance ID",
     "cryptoAmount": "鏈上應付數量",
     "cryptoChain": "鏈/網路",
     "cryptoToken": "支付幣種",
@@ -1534,12 +1533,6 @@
       "cards": {
         "defaultMarkup": "預設加價",
         "defaultMarkupDescription": "未單獨配置商品時，系統會使用預設加價比例生成分銷價。",
-        "defaultMarkupPlaceholder": "0.00",
-        "saveDefaultMarkup": "儲存",
-        "savingDefaultMarkup": "儲存中...",
-        "defaultMarkupSaveSuccess": "預設加價已更新",
-        "defaultMarkupInvalid": "請輸入 0 至 99999999.99 之間的預設加價，最多兩位小數",
-        "defaultMarkupExceeded": "預設加價不能超過最高加價上限（{max}%）",
         "maxMarkup": "最高加價",
         "maxMarkupDescription": "封頂為 0 表示不限制；超過後台上限的價格配置會被拒絕儲存。",
         "storefront": "分銷站",
