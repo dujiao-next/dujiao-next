@@ -178,6 +178,15 @@ func (s *PaymentService) applyProviderPayment(input CreatePaymentInput, order *o
 		ReturnURL: resolveTenantReturnURL(input.Context, input.RequestScheme, channel),
 	}
 
+	// 按唯一金额匹配到账的网关需要知道同渠道仍在匹配窗口内的金额，避免分配出相同的付款金额。
+	if poller, ok := p.(paymentcontract.GatewayTransferPoller); ok {
+		payloads, listErr := s.activeTransferPayloads(channel, poller, payment.ID)
+		if listErr != nil {
+			return ErrPaymentUpdateFailed
+		}
+		createInput.ActiveTransferPayloads = payloads
+	}
+
 	result, err := p.CreatePayment(gatewayCtx, channel.ConfigJSON, createInput)
 	if err != nil {
 		return mapProviderErrorToService(err)

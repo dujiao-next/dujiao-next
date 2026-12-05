@@ -286,3 +286,161 @@ func (s *PaymentService) GetWalletRechargeRefundFeeSnapshot(id uint) (walletcont
 	}
 	return walletcontract.RechargeRefundFeeSnapshot{}, nil
 }
+
+// transferPollLookback 限定候选支付的创建时间范围；超过该时长仍未到账的支付不再自动匹配。
+const transferPollLookback = 48 * time.Hour
+
+// transferPollProviders 是通过主动拉取收款流水确认到账的 provider_type。
+var transferPollProviders = []string{constants.PaymentProviderBinancePay}
+
+// lookupTransferPoller 返回渠道对应的 GatewayTransferPoller；渠道不支持时 ok=false。
+func (s *PaymentService) lookupTransferPoller(channel *paymentdomain.PaymentChannel) (paymentcontract.GatewayTransferPoller, bool) {
+	if s.paymentProviderRegistry == nil || channel == nil {
+		return nil, false
+	}
+	provider, ok := s.paymentProviderRegistry.Lookup(channel.ProviderType, channel.ChannelType)
+	if !ok {
+		return nil, false
+	}
+	poller, ok := provider.(paymentcontract.GatewayTransferPoller)
+	return poller, ok
+}
+
+// listTransferCandidates 返回渠道下仍可能被收款流水匹配的支付：待支付，或过期不超过宽限期。
+func (s *PaymentService) listTransferCandidates(channelID uint, grace time.Duration, now time.Time) ([]paymentdomain.Payment, error) {
+	from := now.Add(-transferPollLookback)
+	payments, _, err := s.paymentRepo.ListAdmin(paymentcontract.ListFilter{
+		ChannelID:   channelID,
+		CreatedFrom: &from,
+		SkipCount:   true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := make([]paymentdomain.Payment, 0, len(payments))
+	for _, payment := range payments {
+		switch payment.Status {
+		case constants.PaymentStatusPending:
+			result = append(result, payment)
+		case constants.PaymentStatusExpired:
+			if payment.ExpiredAt != nil && now.Sub(*payment.ExpiredAt) <= grace {
+				result = append(result, payment)
+			}
+		}
+	}
+	return result, nil
+}
+
+// activeTransferPayloads 返回创建支付时需要避开的唯一金额（同渠道候选支付的 ProviderPayload）。
+func (s *PaymentService) activeTransferPayloads(channel *paymentdomain.PaymentChannel, poller paymentcontract.GatewayTransferPoller, excludePaymentID uint) ([]jsonmap.JSON, error) {
+	candidates, err := s.listTransferCandidates(channel.ID, poller.TransferMatchGrace(), time.Now())
+	if err != nil {
+		return nil, err
+	}
+	payloads := make([]jsonmap.JSON, 0, len(candidates))
+	for _, payment := range candidates {
+		if payment.ID == excludePaymentID || payment.ProviderPayload == nil {
+			continue
+		}
+		payloads = append(payloads, payment.ProviderPayload)
+	}
+	return payloads, nil
+}
+
+// PollTransferPayments 对所有「拉取收款流水」类渠道执行一次匹配，确认已到账的支付。
+// 单个渠道失败只记日志，不影响其他渠道；返回本轮确认的支付数。
+func (s *PaymentService) PollTransferPayments(ctx context.Context) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	confirmed := 0
+	for _, providerType := range transferPollProviders {
+		channels, _, err := s.channelRepo.List(paymentcontract.ChannelListFilter{ProviderType: providerType})
+		if err != nil {
+			paymentLogger("provider_type", providerType).Warnw("payment_transfer_poll_list_channels_failed", "error", err)
+			continue
+		}
+		for i := range channels {
+			if ctx.Err() != nil {
+				return confirmed
+			}
+			confirmed += s.pollTransferChannel(ctx, &channels[i])
+		}
+	}
+	return confirmed
+}
+
+func (s *PaymentService) pollTransferChannel(ctx context.Context, channel *paymentdomain.PaymentChannel) int {
+	log := paymentLogger(
+		"channel_id", channel.ID,
+		"provider_type", channel.ProviderType,
+		"channel_type", channel.ChannelType,
+	)
+	poller, ok := s.lookupTransferPoller(channel)
+	if !ok {
+		return 0
+	}
+	now := time.Now()
+	payments, err := s.listTransferCandidates(channel.ID, poller.TransferMatchGrace(), now)
+	if err != nil {
+		log.Warnw("payment_transfer_poll_list_candidates_failed", "error", err)
+		return 0
+	}
+	if len(payments) == 0 {
+		return 0
+	}
+	byID := make(map[uint]*paymentdomain.Payment, len(payments))
+	candidates := make([]paymentcontract.GatewayTransferCandidate, 0, len(payments))
+	for i := range payments {
+		payment := &payments[i]
+		byID[payment.ID] = payment
+		candidates = append(candidates, paymentcontract.GatewayTransferCandidate{
+			PaymentID: payment.ID,
+			CreatedAt: payment.CreatedAt,
+			ExpiresAt: payment.ExpiredAt,
+			Payload:   payment.ProviderPayload,
+		})
+	}
+
+	matches, err := poller.MatchTransfers(ctx, channel.ConfigJSON, candidates, now)
+	if err != nil {
+		log.Warnw("payment_transfer_poll_match_failed", "candidates", len(candidates), "error", err)
+		return 0
+	}
+
+	confirmed := 0
+	for _, match := range matches {
+		payment, ok := byID[match.PaymentID]
+		ref := strings.TrimSpace(match.TransferRef)
+		if !ok || ref == "" {
+			continue
+		}
+		matchLog := log.With("payment_id", payment.ID, "transfer_ref", ref)
+		// 同一笔收款流水只能确认一笔支付。
+		existing, err := s.paymentRepo.GetLatestByProviderRef(ref)
+		if err != nil {
+			matchLog.Warnw("payment_transfer_poll_ref_lookup_failed", "error", err)
+			continue
+		}
+		if existing != nil && existing.ID != payment.ID && strings.EqualFold(existing.ProviderType, payment.ProviderType) {
+			matchLog.Warnw("payment_transfer_poll_ref_already_used", "used_by_payment_id", existing.ID)
+			continue
+		}
+		if _, err := s.HandleCallback(PaymentCallbackInput{
+			PaymentID:   payment.ID,
+			ChannelID:   channel.ID,
+			Status:      constants.PaymentStatusSuccess,
+			ProviderRef: ref,
+			Amount:      payment.Amount,
+			Currency:    payment.Currency,
+			PaidAt:      match.PaidAt,
+			Payload:     jsonmap.JSON{"transfer_match": match.Payload},
+		}); err != nil {
+			matchLog.Errorw("payment_transfer_poll_confirm_failed", "error", err)
+			continue
+		}
+		matchLog.Infow("payment_transfer_poll_confirmed")
+		confirmed++
+	}
+	return confirmed
+}

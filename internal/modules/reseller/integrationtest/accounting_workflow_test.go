@@ -3,7 +3,6 @@ package integrationtest
 import (
 	"errors"
 	"fmt"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,15 +49,9 @@ func newResellerAccountingTestHarness(store *resellergormstore.Store, confirmDay
 	}
 }
 
-var resellerTestSeq atomic.Int64
-
-func uniqueResellerTestSeq() int64 {
-	return time.Now().UnixNano() + resellerTestSeq.Add(1)
-}
-
 func openResellerAccountingServiceTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := fmt.Sprintf("file:reseller_accounting_service_%d?mode=memory&cache=shared", uniqueResellerTestSeq())
+	dsn := fmt.Sprintf("file:reseller_accounting_service_%d?mode=memory&cache=shared", time.Now().UnixNano())
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite failed: %v", err)
@@ -84,7 +77,7 @@ func openResellerAccountingServiceTestDB(t *testing.T) *gorm.DB {
 
 func seedResellerAccountingProfile(t *testing.T, db *gorm.DB) resellerdomain.Profile {
 	t.Helper()
-	user := userdomain.User{Email: fmt.Sprintf("reseller-%d@example.test", uniqueResellerTestSeq()), PasswordHash: "x"}
+	user := userdomain.User{Email: fmt.Sprintf("reseller-%d@example.test", time.Now().UnixNano()), PasswordHash: "x"}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatalf("create reseller user failed: %v", err)
 	}
@@ -224,7 +217,7 @@ func TestResellerAccountingServiceApplyUserWithdrawRequiresActiveNormalProfile(t
 
 func seedPaidResellerOrderSnapshot(t *testing.T, db *gorm.DB, eligible bool) (orderdomain.Order, paymentdomain.Payment, resellerdomain.OrderSnapshot) {
 	t.Helper()
-	user := userdomain.User{Email: fmt.Sprintf("buyer-%d@example.test", uniqueResellerTestSeq()), PasswordHash: "x"}
+	user := userdomain.User{Email: fmt.Sprintf("buyer-%d@example.test", time.Now().UnixNano()), PasswordHash: "x"}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatalf("create user failed: %v", err)
 	}
@@ -235,7 +228,7 @@ func seedPaidResellerOrderSnapshot(t *testing.T, db *gorm.DB, eligible bool) (or
 	resellerID := profile.ID
 	now := time.Now()
 	order := orderdomain.Order{
-		OrderNo:              fmt.Sprintf("DJ-RES-%d", uniqueResellerTestSeq()),
+		OrderNo:              fmt.Sprintf("DJ-RES-%d", now.UnixNano()),
 		UserID:               user.ID,
 		Status:               constants.OrderStatusPaid,
 		TotalAmount:          money.FromDecimal(decimal.NewFromInt(130)),
