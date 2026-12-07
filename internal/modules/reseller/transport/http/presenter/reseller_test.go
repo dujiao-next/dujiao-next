@@ -116,3 +116,20 @@ func TestResellerSiteConfigRespUsesSafeFields(t *testing.T) {
 		t.Fatalf("expected footer links unwrapped, got %+v", resp.FooterLinks)
 	}
 }
+
+func TestResellerWithdrawRespKeepsActualAmountTwoDecimals(t *testing.T) {
+	row := resellerdomain.WithdrawRequest{
+		ID:        1,
+		Amount:    money.FromDecimal(decimal.RequireFromString("10")),
+		FeeAmount: money.FromDecimal(decimal.RequireFromString("1.5")),
+		Currency:  "USD",
+		Status:    resellerdomain.WithdrawStatusPaid,
+	}
+
+	resp := NewResellerWithdrawResp(&row)
+	// actual_amount must use the same fixed two-decimal format as the sibling
+	// fields; the bare decimal would render "8.5" next to "10.00".
+	if resp.Amount != "10.00" || resp.FeeAmount != "1.50" || resp.ActualAmount != "8.50" {
+		t.Fatalf("unexpected withdraw response: %+v", resp)
+	}
+}

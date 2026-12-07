@@ -66,15 +66,22 @@ const payFeeNumber = computed(() => {
   const parsed = Number(raw)
   return Number.isFinite(parsed) ? parsed : Number.NaN
 })
-const payActualAmount = computed(() => {
+// 校验与提交都按"分"计算：toFixed(2) 会把 9.999 舍入成 10.00，
+// 若用原始浮点数比较会让它通过校验、再被后端拒绝。
+const payFeeCents = computed(() => {
   const fee = payFeeNumber.value
-  if (!Number.isFinite(fee)) return '-'
-  return (payAmountNumber.value - fee).toFixed(2)
+  return Number.isFinite(fee) ? Math.round(fee * 100) : Number.NaN
+})
+const payAmountCents = computed(() => Math.round(payAmountNumber.value * 100))
+const payActualAmount = computed(() => {
+  const cents = payFeeCents.value
+  if (!Number.isFinite(cents)) return '-'
+  return ((payAmountCents.value - cents) / 100).toFixed(2)
 })
 const payFeeInvalid = computed(() => {
-  const fee = payFeeNumber.value
-  if (!Number.isFinite(fee) || fee < 0) return true
-  return fee >= payAmountNumber.value
+  const cents = payFeeCents.value
+  if (!Number.isFinite(cents) || cents < 0) return true
+  return cents >= payAmountCents.value
 })
 
 const queryString = (value: unknown) => (Array.isArray(value) ? value[0] : value)

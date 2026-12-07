@@ -187,7 +187,7 @@ func respondAdminWithdrawReviewError(c *gin.Context, err error) {
 	case errors.Is(err, resellermodule.ErrWithdrawStatusInvalid):
 		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
 	case errors.Is(err, resellermodule.ErrWithdrawFeeInvalid):
-		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", nil)
+		ginutil.RespondError(c, response.CodeBadRequest, "error.reseller_withdraw_fee_invalid", nil)
 	default:
 		ginutil.RespondError(c, response.CodeInternal, "error.save_failed", err)
 	}

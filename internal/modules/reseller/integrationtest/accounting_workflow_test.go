@@ -771,6 +771,11 @@ func TestResellerAccountingPayWithdrawRejectsInvalidFee(t *testing.T) {
 			t.Fatalf("fee %s must be rejected, got %v", raw, err)
 		}
 	}
+	// 未经过 money.FromDecimal 规整的三位小数也必须按分归一化后再比较：
+	// 9.999 四舍五入后等于提现金额，不能被当成合法手续费。
+	if _, err := svc.withdraw.ReviewWithdraw(99, req.ID, resellercontract.WithdrawActionPay, "", money.Amount{Decimal: decimal.RequireFromString("9.999")}); !errors.Is(err, resellercontract.ErrWithdrawFeeInvalid) {
+		t.Fatalf("unnormalized fee 9.999 must be rejected, got %v", err)
+	}
 	var stored resellerdomain.WithdrawRequest
 	if err := db.First(&stored, req.ID).Error; err != nil {
 		t.Fatalf("load withdraw failed: %v", err)

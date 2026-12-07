@@ -188,10 +188,13 @@ func (s *AccountingWithdrawService) ReviewWithdraw(adminID uint, withdrawID uint
 		} else {
 			// 手续费只允许落在 [0, 提现金额) 区间：负数会把实际打款金额做大，
 			// 等于或超过提现金额则等于不付款，两者都不允许。
-			if fee.Decimal.IsNegative() || fee.Decimal.GreaterThanOrEqual(req.Amount.Decimal) {
+			// 先按分归一化再比较：直接构造的三位小数（如 9.999）不能绕过边界，
+			// 落库口径也与前端 toFixed(2) 的提交口径一致。
+			normalizedFee := fee.Decimal.Round(2)
+			if normalizedFee.IsNegative() || normalizedFee.GreaterThanOrEqual(req.Amount.Decimal.Round(2)) {
 				return resellercontract.ErrWithdrawFeeInvalid
 			}
-			req.FeeAmount = money.FromDecimal(fee.Decimal)
+			req.FeeAmount = money.FromDecimal(normalizedFee)
 			req.Status = resellerdomain.WithdrawStatusPaid
 			req.RejectReason = ""
 			if err := store.BatchUpdateLedgerEntriesByWithdrawID(withdrawID, map[string]interface{}{
