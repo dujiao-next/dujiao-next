@@ -103,6 +103,52 @@ func TestRefreshJWTRejectsExpiredSession(t *testing.T) {
 	}
 }
 
+func TestRefreshJWTClampsExpiryToSessionCap(t *testing.T) {
+	const maxHours = 168
+	svc := newTestService(maxHours)
+	// 距会话上限只剩 1 分钟：新 token 的 exp 必须被截断到上限，
+	// 而不是无脑 now + expire_hours（那会多出将近一整个 ExpireHours）。
+	startedAt := time.Now().Add(-time.Duration(maxHours)*time.Hour + time.Minute).Unix()
+
+	token, expiresAt, err := svc.RefreshJWT(testAdmin(), startedAt)
+	if err != nil {
+		t.Fatalf("RefreshJWT: %v", err)
+	}
+
+	deadline := time.Unix(startedAt, 0).Add(time.Duration(maxHours) * time.Hour)
+	if delta := expiresAt.Sub(deadline); delta > time.Second || delta < -time.Second {
+		t.Fatalf("expires_at = %v, want clamped to deadline %v (delta %v)", expiresAt, deadline, delta)
+	}
+
+	claims, err := svc.ParseJWT(token)
+	if err != nil {
+		t.Fatalf("ParseJWT: %v", err)
+	}
+	if claims.ExpiresAt == nil {
+		t.Fatal("exp claim missing")
+	}
+	if got := claims.ExpiresAt.Time; got.After(deadline.Add(time.Second)) {
+		t.Fatalf("token exp = %v, want <= %v", got, deadline)
+	}
+}
+
+func TestRefreshJWTKeepsFullExpiryWhenCapIsFar(t *testing.T) {
+	const maxHours = 168
+	svc := newTestService(maxHours)
+	startedAt := time.Now().Add(-time.Hour).Unix()
+
+	_, expiresAt, err := svc.RefreshJWT(testAdmin(), startedAt)
+	if err != nil {
+		t.Fatalf("RefreshJWT: %v", err)
+	}
+
+	// 上限还早，exp 仍按 expire_hours 计算，不能被截断成上限时间。
+	expected := time.Now().Add(24 * time.Hour)
+	if diff := expiresAt.Sub(expected); diff > time.Minute || diff < -time.Minute {
+		t.Fatalf("expires_at = %v, want ~24h from now (%v)", expiresAt, expected)
+	}
+}
+
 func TestRefreshJWTAllowsLegacyTokenWithinCap(t *testing.T) {
 	svc := newTestService(168)
 	// 续期机制上线前签发的 token 没有 sst，按当前时间重新起算。

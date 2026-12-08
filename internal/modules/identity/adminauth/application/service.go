@@ -107,19 +107,31 @@ func (s *Service) RefreshJWT(admin *admindomain.Admin, sessionStartedAt int64) (
 	if sessionStartedAt <= 0 || sessionStartedAt > now.Unix() {
 		sessionStartedAt = now.Unix()
 	}
+	// limit 为会话绝对上限的截止时间；零值表示不限制。
+	var limit time.Time
 	if maxHours := s.cfg.JWT.MaxSessionHours; maxHours > 0 {
 		deadline := time.Unix(sessionStartedAt, 0).Add(time.Duration(maxHours) * time.Hour)
 		if !now.Before(deadline) {
 			return "", time.Time{}, jwttoken.ErrSessionExpired
 		}
+		limit = deadline
 	}
 
-	return s.generateJWT(admin, sessionStartedAt)
+	return s.generateJWTWithLimit(admin, sessionStartedAt, limit)
 }
 
 func (s *Service) generateJWT(admin *admindomain.Admin, sessionStartedAt int64) (string, time.Time, error) {
+	return s.generateJWTWithLimit(admin, sessionStartedAt, time.Time{})
+}
+
+// generateJWTWithLimit 签发 token；limit 非零时把 exp 截断到 limit，
+// 保证续期签发的新 token 不会越过会话绝对上限。
+func (s *Service) generateJWTWithLimit(admin *admindomain.Admin, sessionStartedAt int64, limit time.Time) (string, time.Time, error) {
 	now := time.Now()
 	expiresAt := now.Add(time.Duration(s.cfg.JWT.ExpireHours) * time.Hour)
+	if !limit.IsZero() && limit.Before(expiresAt) {
+		expiresAt = limit
+	}
 
 	claims := JWTClaims{
 		AdminID:          admin.ID,
