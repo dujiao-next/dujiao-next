@@ -6,7 +6,7 @@ import {
   type AdminLoginChallengeResponse,
   type AdminLoginPasswordResponse,
 } from '@/api/admin'
-import { scheduleSessionKeepAlive } from '@/api/session'
+import { cancelSessionKeepAlive, scheduleSessionKeepAlive } from '@/api/session'
 
 const TOKEN_KEY = 'admin_token'
 const ROLES_KEY = 'admin_roles'
@@ -198,6 +198,8 @@ export const useAdminAuthStore = defineStore('adminAuth', {
     logout() {
       this.token = ''
       localStorage.removeItem(TOKEN_KEY)
+      // 登出后必须停掉保活定时器，否则残留的定时续期还会再打一次 refresh。
+      cancelSessionKeepAlive()
       this.clearAuthzCache()
       // 重置合规声明 store，避免下次登录时残留旧状态
       // 动态 import 防止模块加载期循环依赖
