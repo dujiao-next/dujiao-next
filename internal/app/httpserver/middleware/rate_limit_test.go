@@ -10,8 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dujiao-next/internal/constants"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
+	paymentcallbacktransport "github.com/dujiao-next/internal/modules/payment/transport/http/callback"
+	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
+	settingsstore "github.com/dujiao-next/internal/modules/settings/infrastructure/gormstore"
+	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 )
 
 func TestKeyByIPAndJSONField(t *testing.T) {
@@ -196,5 +204,76 @@ func TestToInt64(t *testing.T) {
 				t.Fatalf("value want %d got %d", tc.want, got)
 			}
 		})
+	}
+}
+
+type stubCallbackService struct{}
+
+func (stubCallbackService) HandleSyncCallback(*paymentdomain.PaymentChannel, map[string][]string, []byte) (*paymentdomain.Payment, error) {
+	return nil, nil
+}
+
+func (stubCallbackService) HandleWechatWebhook(paymentcallbacktransport.WechatWebhookInput) (*paymentdomain.Payment, string, error) {
+	return nil, "", nil
+}
+
+type stubPaymentLookup struct{}
+
+func (stubPaymentLookup) GetByGatewayOrderNo(string) (*paymentdomain.Payment, error) {
+	return nil, nil
+}
+
+func (stubPaymentLookup) GetLatestByProviderRef(string) (*paymentdomain.Payment, error) {
+	return nil, nil
+}
+
+type stubChannelLookup struct{}
+
+func (stubChannelLookup) GetByID(uint) (*paymentdomain.PaymentChannel, error) {
+	return nil, nil
+}
+
+func TestCallbackRouteMiddlewareAppliesRateLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&settingsstore.SettingRecord{}); err != nil {
+		t.Fatalf("migrate settings: %v", err)
+	}
+	settingSvc := settingsapp.NewService(settingsstore.New(db))
+	if _, err := settingSvc.Update(constants.SettingKeyCallbackRoutesConfig, jsonmap.JSON{
+		"payment_callback": "/api/v1/custom-cb-test",
+	}); err != nil {
+		t.Fatalf("update callback routes setting: %v", err)
+	}
+	settingSvc.InvalidateCallbackRoutesCache()
+	t.Cleanup(func() { settingSvc.InvalidateCallbackRoutesCache() })
+
+	cbHandler := paymentcallbacktransport.NewHandler(stubCallbackService{}, stubPaymentLookup{}, stubChannelLookup{}, nil)
+	r := gin.New()
+	r.Use(CallbackRouteMiddleware(
+		settingSvc,
+		cbHandler,
+		nil,
+		nil,
+		RateLimitMiddleware(nil, RateLimitRule{Prefix: "test-custom-cb", WindowSeconds: 60, MaxRequests: 1}, KeyByIP),
+	))
+
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/custom-cb-test", strings.NewReader("{}"))
+	req1.RemoteAddr = "9.8.7.6:1234"
+	w1 := httptest.NewRecorder()
+	r.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusNotFound {
+		t.Fatalf("first custom callback request status = %d, want 404 (unrecognized payload)", w1.Code)
+	}
+
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/custom-cb-test", strings.NewReader("{}"))
+	req2.RemoteAddr = "9.8.7.6:1234"
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusTooManyRequests {
+		t.Fatalf("second custom callback request status = %d, want 429", w2.Code)
 	}
 }
