@@ -15,6 +15,7 @@ import (
 	adminhttp "github.com/dujiao-next/internal/modules/reseller/transport/http/admin"
 	userhttp "github.com/dujiao-next/internal/modules/reseller/transport/http/user"
 	"github.com/dujiao-next/internal/platform/http/response"
+	"github.com/dujiao-next/internal/shared/money"
 
 	"github.com/gin-gonic/gin"
 )
@@ -56,7 +57,7 @@ func (s financeServiceStub) ListAdminWithdrawRequests(filter resellermodule.Admi
 	return nil, 0, s.err
 }
 
-func (s financeServiceStub) ReviewWithdraw(adminID, withdrawID uint, action, reason string) (*resellerdomain.WithdrawRequest, error) {
+func (s financeServiceStub) ReviewWithdraw(adminID, withdrawID uint, action, reason string, fee money.Amount) (*resellerdomain.WithdrawRequest, error) {
 	return nil, s.err
 }
 

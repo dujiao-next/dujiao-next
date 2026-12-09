@@ -957,6 +957,8 @@
       },
       "withdrawTable": {
         "amount": "金額",
+        "fee": "手續費",
+        "actual": "實付",
         "channel": "渠道",
         "status": "狀態",
         "createdAt": "申請時間",

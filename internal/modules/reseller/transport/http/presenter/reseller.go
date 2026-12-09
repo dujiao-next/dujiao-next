@@ -8,6 +8,7 @@ import (
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 
 	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/dujiao-next/internal/shared/money"
 )
 
 type ResellerProfileSummaryResp struct {
@@ -42,6 +43,8 @@ type ResellerLedgerResp struct {
 type ResellerWithdrawResp struct {
 	ID           uint       `json:"id"`
 	Amount       string     `json:"amount"`
+	FeeAmount    string     `json:"fee_amount"`
+	ActualAmount string     `json:"actual_amount"`
 	Currency     string     `json:"currency"`
 	Channel      string     `json:"channel"`
 	Account      string     `json:"account"`
@@ -595,8 +598,12 @@ func NewResellerWithdrawResp(row *resellerdomain.WithdrawRequest) ResellerWithdr
 		return ResellerWithdrawResp{}
 	}
 	return ResellerWithdrawResp{
-		ID:           row.ID,
-		Amount:       row.Amount.String(),
+		ID:        row.ID,
+		Amount:    row.Amount.String(),
+		FeeAmount: row.FeeAmount.String(),
+		// Wrap in money.Amount so the string keeps the fixed two-decimal format
+		// the sibling fields use; a bare decimal drops trailing zeros ("8").
+		ActualAmount: money.FromDecimal(row.Amount.Decimal.Sub(row.FeeAmount.Decimal)).String(),
 		Currency:     row.Currency,
 		Channel:      row.Channel,
 		Account:      row.Account,
