@@ -122,6 +122,14 @@ func (s *Service) SyncProduct(mappingID uint) error {
 	}
 	if localProduct != nil {
 		needsProductUpdate := false
+		if upProduct.MinPurchaseQuantity != nil {
+			localProduct.MinPurchaseQuantity = productdomain.NormalizePurchaseQuantityLimit(*upProduct.MinPurchaseQuantity)
+			needsProductUpdate = true
+		}
+		if upProduct.MaxPurchaseQuantity != nil {
+			localProduct.MaxPurchaseQuantity = productdomain.NormalizePurchaseQuantityLimit(*upProduct.MaxPurchaseQuantity)
+			needsProductUpdate = true
+		}
 		// 同步人工交付表单配置
 		if upProduct.ManualFormSchema != nil {
 			localProduct.ManualFormSchemaJSON = upProduct.ManualFormSchema
@@ -169,6 +177,7 @@ func (s *Service) SyncProduct(mappingID uint) error {
 		upPrice, _ := decimal.NewFromString(upSKU.PriceAmount)
 
 		// 更新 SKU 映射记录
+		skuMappings[i].UpstreamMetadata = upSKU.Metadata
 		skuMappings[i].UpstreamPrice = money.FromDecimal(upPrice.Round(2))
 		skuMappings[i].UpstreamIsActive = upSKU.IsActive
 		skuMappings[i].StockSyncedAt = &now
@@ -220,6 +229,7 @@ func (s *Service) SyncProduct(mappingID uint) error {
 			ProductMappingID: mappingID,
 			LocalSKUID:       newLocalSKU.ID,
 			UpstreamSKUID:    upSKU.ID,
+			UpstreamMetadata: upSKU.Metadata,
 			UpstreamPrice:    money.FromDecimal(skuPrice.Round(2)),
 			UpstreamIsActive: upSKU.IsActive,
 			UpstreamStock:    upSKU.StockQuantity,
@@ -496,6 +506,19 @@ func (s *Service) SyncConnectionStock(connectionID uint, connMappings []mappingd
 		return fmt.Errorf("get connection %d: %w", connectionID, err)
 	}
 
+	// 异次元的列表仅含概要，不含 SKU；不能把缺少 SKU 当成删除。
+	// 只对已映射商品复用详情同步，每件独立超时，失败时保留已有库存。
+	if conn.Protocol == constants.ConnectionProtocolYiciyuan {
+		var syncErrors []error
+		for _, mapping := range connMappings {
+			if err := s.SyncProduct(mapping.ID); err != nil {
+				logger.Warnw("sync_yiciyuan_product_failed", "mapping_id", mapping.ID, "error", err)
+				syncErrors = append(syncErrors, fmt.Errorf("sync mapping %d: %w", mapping.ID, err))
+			}
+		}
+		return errors.Join(syncErrors...)
+	}
+
 	adapter, err := s.connections.GetAdapter(conn)
 	if err != nil {
 		return fmt.Errorf("get adapter for connection %d: %w", connectionID, err)
@@ -685,8 +708,20 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 		return
 	}
 
+	needsProductUpdate := false
+	if upProduct.MinPurchaseQuantity != nil {
+		localProduct.MinPurchaseQuantity = productdomain.NormalizePurchaseQuantityLimit(*upProduct.MinPurchaseQuantity)
+		needsProductUpdate = true
+	}
+	if upProduct.MaxPurchaseQuantity != nil {
+		localProduct.MaxPurchaseQuantity = productdomain.NormalizePurchaseQuantityLimit(*upProduct.MaxPurchaseQuantity)
+		needsProductUpdate = true
+	}
 	if upProduct.ManualFormSchema != nil {
 		localProduct.ManualFormSchemaJSON = upProduct.ManualFormSchema
+		needsProductUpdate = true
+	}
+	if needsProductUpdate {
 		_ = s.products.Update(localProduct)
 	}
 
@@ -730,12 +765,14 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 				"error", priceErr,
 			)
 			// 仅同步库存状态，跳过价格更新
+			skuMappings[i].UpstreamMetadata = upSKU.Metadata
 			skuMappings[i].UpstreamIsActive = upSKU.IsActive
 			skuMappings[i].StockSyncedAt = now
 			skuMappings[i].UpstreamStock = upSKU.StockQuantity
 			_ = s.skuMappings.Update(&skuMappings[i])
 			continue
 		}
+		skuMappings[i].UpstreamMetadata = upSKU.Metadata
 		skuMappings[i].UpstreamPrice = money.FromDecimal(upPrice.Round(2))
 		skuMappings[i].UpstreamIsActive = upSKU.IsActive
 		skuMappings[i].StockSyncedAt = now
@@ -789,6 +826,7 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 				ProductMappingID: mapping.ID,
 				LocalSKUID:       newLocalSKU.ID,
 				UpstreamSKUID:    upSKU.ID,
+				UpstreamMetadata: upSKU.Metadata,
 				UpstreamPrice:    money.FromDecimal(skuPrice.Round(2)),
 				UpstreamIsActive: upSKU.IsActive,
 				UpstreamStock:    upSKU.StockQuantity,

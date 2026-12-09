@@ -3,6 +3,8 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/dujiao-next/internal/constants"
 	"testing"
 	"time"
 
@@ -17,6 +19,48 @@ import (
 
 	"github.com/shopspring/decimal"
 )
+
+type summaryStockAdapter struct {
+	parentCategoryAdapter
+	err error
+}
+
+func (a *summaryStockAdapter) ListProducts(context.Context, upstream.ListProductsOpts) (*upstream.ProductListResult, error) {
+	return &upstream.ProductListResult{Total: 1, Items: []upstream.UpstreamProduct{{ID: 20, IsActive: true}}}, nil
+}
+
+func (a *summaryStockAdapter) GetProduct(context.Context, uint) (*upstream.UpstreamProduct, error) {
+	return a.product, a.err
+}
+
+func TestYiciyuanPeriodicSyncUsesDetailsAndPreservesStockOnFailure(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failure=%t", fail), func(t *testing.T) {
+			mapping := &mappingdomain.Mapping{ID: 1, ConnectionID: 1, LocalProductID: 10, UpstreamProductID: 20}
+			conn := &siteconnectiondomain.Connection{ID: 1, Protocol: constants.ConnectionProtocolYiciyuan, ExchangeRate: decimal.NewFromInt(1)}
+			adapter := &summaryStockAdapter{parentCategoryAdapter: parentCategoryAdapter{product: &upstream.UpstreamProduct{ID: 20, IsActive: true, SKUs: []upstream.UpstreamSKU{{ID: 21, PriceAmount: "35", StockQuantity: 8, IsActive: true, Metadata: jsonmap.JSON{"code": "ABC"}}}}}}
+			repo := &metadataMappingRepo{rows: []mappingdomain.SKUMapping{{LocalSKUID: 11, UpstreamSKUID: 21}}}
+			svc := &Service{mappings: staticMappingRepo{mapping: mapping}, products: staticProductRepo{}, skus: &recordingSKURepo{}, skuMappings: repo, connections: staticConnectionProvider{conn: conn, adapter: adapter}}
+			if err := svc.SyncProduct(1); err != nil {
+				t.Fatal(err)
+			}
+			repo.updated = nil
+			if fail {
+				adapter.err = errors.New("supplier timed out")
+			}
+			err := svc.SyncConnectionStock(1, []mappingdomain.Mapping{*mapping}, 50, 200)
+			if fail {
+				if err == nil || len(repo.updated) != 0 {
+					t.Fatalf("failed request overwrote stock: %v %#v", err, repo.updated)
+				}
+				return
+			}
+			if err != nil || len(repo.updated) != 1 || repo.updated[0].UpstreamStock != 8 || !repo.updated[0].UpstreamIsActive || repo.updated[0].UpstreamMetadata["code"] != "ABC" {
+				t.Fatalf("periodic sync lost detailed inventory: %v %#v", err, repo.updated)
+			}
+		})
+	}
+}
 
 // fakeSettingsProvider 以固定同步间隔实现 SettingsProvider。
 type fakeSettingsProvider struct {
@@ -281,6 +325,53 @@ func (r *recordingSKUMappingRepo) Create(_ *mappingdomain.SKUMapping) error {
 // staticProductRepo 返回一个固定的本地商品，供 SyncProduct 走完商品同步阶段。
 type staticProductRepo struct {
 	mappingcontract.ProductRepository
+}
+
+type purchaseLimitProductRepo struct {
+	staticProductRepo
+	product *productdomain.Product
+}
+
+func (r *purchaseLimitProductRepo) GetByID(_ string) (*productdomain.Product, error) {
+	return r.product, nil
+}
+
+func (r *purchaseLimitProductRepo) Update(product *productdomain.Product) error {
+	copy := *product
+	r.product = &copy
+	return nil
+}
+
+func TestSyncPurchaseQuantityLimits(t *testing.T) {
+	minQuantity, maxQuantity, unlimited := 2, 5, 0
+	for _, periodic := range []bool{false, true} {
+		for _, tc := range []struct {
+			name             string
+			min, max         *int
+			wantMin, wantMax int
+		}{
+			{name: "missing preserves local limits", wantMin: 3, wantMax: 8},
+			{name: "upstream limits replace local limits", min: &minQuantity, max: &maxQuantity, wantMin: 2, wantMax: 5},
+			{name: "explicit zero clears limits", min: &unlimited, max: &unlimited},
+		} {
+			t.Run(fmt.Sprintf("periodic=%t/%s", periodic, tc.name), func(t *testing.T) {
+				product := &upstream.UpstreamProduct{ID: 20, IsActive: true, MinPurchaseQuantity: tc.min, MaxPurchaseQuantity: tc.max}
+				mapping := &mappingdomain.Mapping{ID: 1, ConnectionID: 1, LocalProductID: 10, UpstreamProductID: 20}
+				conn := &siteconnectiondomain.Connection{ID: 1, ExchangeRate: decimal.NewFromInt(1)}
+				products := &purchaseLimitProductRepo{product: &productdomain.Product{ID: 10, MinPurchaseQuantity: 3, MaxPurchaseQuantity: 8}}
+				svc := &Service{mappings: staticMappingRepo{mapping: mapping}, products: products, skus: &creatingSKURepo{}, skuMappings: &recordingSKUMappingRepo{}, connections: staticConnectionProvider{conn: conn, adapter: &parentCategoryAdapter{product: product}}}
+				if periodic {
+					now := time.Now()
+					svc.syncProductFromData(mapping, conn, product, &now, nil, true)
+				} else if err := svc.SyncProduct(1); err != nil {
+					t.Fatal(err)
+				}
+				if products.product.MinPurchaseQuantity != tc.wantMin || products.product.MaxPurchaseQuantity != tc.wantMax {
+					t.Fatalf("purchase limits = (%d, %d), want (%d, %d)", products.product.MinPurchaseQuantity, products.product.MaxPurchaseQuantity, tc.wantMin, tc.wantMax)
+				}
+			})
+		}
+	}
 }
 
 func (staticProductRepo) GetByID(_ string) (*productdomain.Product, error) {
