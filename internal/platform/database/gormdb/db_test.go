@@ -3,7 +3,6 @@ package gormdb
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -51,21 +50,12 @@ func TestReleaseGORMLoggerDoesNotExposeQueryParameters(t *testing.T) {
 
 func TestSQLiteReadPoolDoesNotBlockOnOpenWriteTransaction(t *testing.T) {
 	previous := DB
-	previousReadDB := sqliteReadDB
-	t.Cleanup(func() {
-		DB = previous
-		sqliteReadDB = previousReadDB
-	})
+	t.Cleanup(func() { DB = previous })
 
 	dsn := filepath.Join(t.TempDir(), "readpool.db")
 	if err := InitDB("sqlite", dsn, DBPoolConfig{MaxOpenConns: 1, MaxIdleConns: 1}, "release"); err != nil {
 		t.Fatalf("InitDB: %v", err)
 	}
-	openedDB := DB
-	openedReadDB := sqliteReadDB
-	t.Cleanup(func() {
-		closeDBForTest(openedDB, openedReadDB)
-	})
 	if err := DB.Exec("CREATE TABLE items (id INTEGER PRIMARY KEY)").Error; err != nil {
 		t.Fatalf("create table: %v", err)
 	}
@@ -101,16 +91,5 @@ func TestSQLiteReadPoolDoesNotBlockOnOpenWriteTransaction(t *testing.T) {
 
 	if err := DB.Clauses(dbresolver.Read).Exec("INSERT INTO items (id) VALUES (3)").Error; err == nil {
 		t.Fatal("write through read pool succeeded, want query_only error")
-	}
-}
-
-func closeDBForTest(db *gorm.DB, readDB *sql.DB) {
-	if readDB != nil {
-		_ = readDB.Close()
-	}
-	if db != nil {
-		if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
-			_ = sqlDB.Close()
-		}
 	}
 }

@@ -6,7 +6,6 @@ import type { AffiliateProductRatesData } from '../api/types'
 import { useAppStore } from '../stores/app'
 import { useUserAuthStore } from '../stores/userAuth'
 import { copyText } from '../utils/clipboard'
-import { isAffiliateAvailableOnSite } from '../utils/tenantFeature'
 import { toast } from './useToast'
 
 /**
@@ -52,10 +51,7 @@ export function useAffiliateProductLink(
   const userAuthStore = useUserAuthStore()
 
   const code = ref('')
-  // 分销子站不参与主站推广返佣，不展示复制推广链接与返利比例，避免生成无效推广链接。
-  const enabled = computed(
-    () => Boolean(appStore.config?.affiliate?.enabled) && isAffiliateAvailableOnSite(appStore.isResellerTenant),
-  )
+  const enabled = computed(() => Boolean(appStore.config?.affiliate?.enabled))
 
   const refreshCode = async () => {
     if (!enabled.value || !userAuthStore.isAuthenticated) {

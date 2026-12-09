@@ -42,6 +42,8 @@ const (
 	TaskBotNotify = constants.TaskBotNotify
 	// TaskTelegramBroadcast Telegram 群发任务
 	TaskTelegramBroadcast = constants.TaskTelegramBroadcast
+	// TaskPaymentPollTransfers 拉取收款流水确认到账（BinancePay）任务
+	TaskPaymentPollTransfers = constants.TaskPaymentPollTransfers
 )
 
 // WalletRechargeRefundEmailPayload 钱包充值退款邮件载荷，退款流水用于定位本次退款金额与备注。
@@ -181,6 +183,11 @@ func NewUpstreamSyncStockTask() *asynq.Task {
 // NewProcurementSyncAcceptedTask 创建采购单定时巡检任务
 func NewProcurementSyncAcceptedTask() *asynq.Task {
 	return asynq.NewTask(TaskProcurementSyncAccepted, nil)
+}
+
+// NewPaymentPollTransfersTask 创建拉取收款流水确认到账的定时任务。
+func NewPaymentPollTransfersTask() *asynq.Task {
+	return asynq.NewTask(TaskPaymentPollTransfers, nil)
 }
 
 // ProcurementSubmitPayload 采购提交任务载荷
