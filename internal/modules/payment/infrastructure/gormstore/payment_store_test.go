@@ -439,3 +439,83 @@ func TestLatestPaymentRestoreExcludesLegacyFeeLinksAndSupersededRows(t *testing.
 		t.Fatalf("unexpected superseded payment: %+v", stored)
 	}
 }
+
+func TestStoreListTransferCandidates(t *testing.T) {
+	repo, db := setupStoreTest(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	createdFrom := now.Add(-48 * time.Hour)
+	graceCutoff := now.Add(-30 * time.Minute)
+
+	recentExpired := now.Add(-10 * time.Minute)
+	staleExpired := now.Add(-2 * time.Hour)
+	deletedAt := now.Add(-5 * time.Minute)
+
+	records := []paymentdomain.Payment{
+		{
+			OrderID: 1, ChannelID: 7, ProviderType: constants.PaymentProviderBinancePay,
+			ChannelType: constants.PaymentChannelTypeBinancePay, InteractionMode: constants.PaymentInteractionQR,
+			Currency: "USDT", Status: constants.PaymentStatusPending,
+			ProviderPayload: jsonmap.JSON{"pay_amount": "10.0001"},
+			CreatedAt:       now.Add(-time.Hour), UpdatedAt: now,
+		},
+		{
+			OrderID: 2, ChannelID: 7, ProviderType: constants.PaymentProviderBinancePay,
+			ChannelType: constants.PaymentChannelTypeBinancePay, InteractionMode: constants.PaymentInteractionQR,
+			Currency: "USDT", Status: constants.PaymentStatusExpired, ExpiredAt: &recentExpired,
+			ProviderPayload: jsonmap.JSON{"pay_amount": "10.0002"},
+			CreatedAt:       now.Add(-2 * time.Hour), UpdatedAt: now,
+		},
+		{
+			OrderID: 3, ChannelID: 7, ProviderType: constants.PaymentProviderBinancePay,
+			ChannelType: constants.PaymentChannelTypeBinancePay, InteractionMode: constants.PaymentInteractionQR,
+			Currency: "USDT", Status: constants.PaymentStatusExpired, ExpiredAt: &staleExpired,
+			ProviderPayload: jsonmap.JSON{"pay_amount": "10.0003"},
+			CreatedAt:       now.Add(-3 * time.Hour), UpdatedAt: now,
+		},
+		{
+			OrderID: 4, ChannelID: 7, ProviderType: constants.PaymentProviderBinancePay,
+			ChannelType: constants.PaymentChannelTypeBinancePay, InteractionMode: constants.PaymentInteractionQR,
+			Currency: "USDT", Status: constants.PaymentStatusSuccess,
+			ProviderPayload: jsonmap.JSON{"pay_amount": "10.0004"},
+			CreatedAt:       now.Add(-time.Hour), UpdatedAt: now,
+		},
+		{
+			OrderID: 5, ChannelID: 7, ProviderType: constants.PaymentProviderBinancePay,
+			ChannelType: constants.PaymentChannelTypeBinancePay, InteractionMode: constants.PaymentInteractionQR,
+			Currency: "USDT", Status: constants.PaymentStatusPending,
+			ProviderPayload: jsonmap.JSON{"pay_amount": "10.0005"},
+			CreatedAt:       now.Add(-72 * time.Hour), UpdatedAt: now,
+		},
+		{
+			OrderID: 6, ChannelID: 8, ProviderType: constants.PaymentProviderBinancePay,
+			ChannelType: constants.PaymentChannelTypeBinancePay, InteractionMode: constants.PaymentInteractionQR,
+			Currency: "USDT", Status: constants.PaymentStatusPending,
+			ProviderPayload: jsonmap.JSON{"pay_amount": "10.0006"},
+			CreatedAt:       now.Add(-time.Hour), UpdatedAt: now,
+		},
+		{
+			OrderID: 7, ChannelID: 7, ProviderType: constants.PaymentProviderBinancePay,
+			ChannelType: constants.PaymentChannelTypeBinancePay, InteractionMode: constants.PaymentInteractionQR,
+			Currency: "USDT", Status: constants.PaymentStatusPending,
+			ProviderPayload: jsonmap.JSON{"pay_amount": "10.0007"},
+			CreatedAt:       now.Add(-time.Hour), UpdatedAt: now, DeletedAt: &deletedAt,
+		},
+	}
+	for i := range records {
+		if err := db.Create(&records[i]).Error; err != nil {
+			t.Fatalf("create payment %d failed: %v", i, err)
+		}
+	}
+
+	got, err := repo.ListTransferCandidates(7, createdFrom, graceCutoff)
+	if err != nil {
+		t.Fatalf("ListTransferCandidates failed: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d candidates, want 2: %+v", len(got), got)
+	}
+	gotIDs := map[uint]bool{got[0].ID: true, got[1].ID: true}
+	if !gotIDs[records[0].ID] || !gotIDs[records[1].ID] {
+		t.Fatalf("unexpected candidate IDs: %+v, want %d and %d", gotIDs, records[0].ID, records[1].ID)
+	}
+}

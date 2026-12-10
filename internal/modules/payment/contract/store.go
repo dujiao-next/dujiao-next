@@ -21,6 +21,7 @@ type Store interface {
 	SupersedePendingByOrderID(orderID, replacementPaymentID uint, supersededAt time.Time) (int64, error)
 	ExpirePendingByOrderIDs(orderIDs []uint, expiredAt time.Time) (int64, error)
 	ListAdmin(filter ListFilter) ([]paymentdomain.Payment, int64, error)
+	ListTransferCandidates(channelID uint, createdFrom, graceCutoff time.Time) ([]paymentdomain.Payment, error)
 	GetByIDForUpdate(id uint) (*paymentdomain.Payment, error)
 	WithinTransaction(fn func(Transaction) error) error
 }
@@ -31,6 +32,7 @@ type ChannelStore interface {
 	Update(channel *paymentdomain.PaymentChannel) error
 	Delete(id uint) error
 	GetByID(id uint) (*paymentdomain.PaymentChannel, error)
+	GetByIDForUpdate(id uint) (*paymentdomain.PaymentChannel, error)
 	ListByIDs(ids []uint) ([]paymentdomain.PaymentChannel, error)
 	List(filter ChannelListFilter) ([]paymentdomain.PaymentChannel, int64, error)
 }

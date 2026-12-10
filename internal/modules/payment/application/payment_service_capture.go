@@ -4,18 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/logger"
 	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/dujiao-next/internal/shared/money"
 
 	orderapp "github.com/dujiao-next/internal/modules/order/application"
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	walletdomain "github.com/dujiao-next/internal/modules/wallet/domain"
+
+	"github.com/shopspring/decimal"
+	"go.uber.org/zap"
 )
 
 // CapturePaymentInput 捕获支付输入。
@@ -285,4 +291,303 @@ func (s *PaymentService) GetWalletRechargeRefundFeeSnapshot(id uint) (walletcont
 		return walletcontract.RechargeRefundFeeSnapshot{PaymentAmount: payment.Amount, PaymentFee: payment.FeeAmount}, nil
 	}
 	return walletcontract.RechargeRefundFeeSnapshot{}, nil
+}
+
+// transferPollLookback 限定候选支付的创建时间范围；超过该时长仍未到账的支付不再自动匹配。
+const transferPollLookback = 48 * time.Hour
+
+// transferPollProviders 是通过主动拉取收款流水确认到账的 provider_type。
+var transferPollProviders = []string{constants.PaymentProviderBinancePay}
+
+const maxTransferAllocAttempts = 5
+
+var errTransferAmountConflict = errors.New("transfer pay amount conflict")
+
+func (s *PaymentService) lockTransferAlloc(channelID uint) func() {
+	if s == nil || channelID == 0 {
+		return func() {}
+	}
+	val, _ := s.transferAllocMu.LoadOrStore(channelID, &sync.Mutex{})
+	mu := val.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// applyTransferProviderPayment 为 GatewayTransferPoller 串行分配唯一付款金额，并在事务内复检冲突后重试。
+func (s *PaymentService) applyTransferProviderPayment(
+	gatewayCtx context.Context,
+	poller paymentcontract.GatewayTransferPoller,
+	channel *paymentdomain.PaymentChannel,
+	payment *paymentdomain.Payment,
+	providerOrderNo string,
+	baseInput paymentcontract.GatewayCreateInput,
+	log *zap.SugaredLogger,
+) error {
+	unlock := s.lockTransferAlloc(channel.ID)
+	defer unlock()
+
+	basePayment := *payment
+	basePayload := maps.Clone(payment.ProviderPayload)
+
+	for attemptIdx := 0; attemptIdx < maxTransferAllocAttempts; attemptIdx++ {
+		attempt := basePayment
+		if basePayload != nil {
+			attempt.ProviderPayload = maps.Clone(basePayload)
+		}
+
+		payloads, listErr := s.activeTransferPayloads(channel, poller, attempt.ID)
+		if listErr != nil {
+			return ErrPaymentUpdateFailed
+		}
+		createInput := baseInput
+		createInput.ActiveTransferPayloads = payloads
+
+		result, callErr := poller.CreatePayment(gatewayCtx, channel.ConfigJSON, createInput)
+		if callErr != nil {
+			return mapProviderErrorToService(callErr)
+		}
+
+		attempt.PayURL = strings.TrimSpace(result.RedirectURL)
+		attempt.QRCode = strings.TrimSpace(result.QRCodeURL)
+		if result.ProviderRef != "" {
+			attempt.ProviderRef = result.ProviderRef
+		}
+		if attempt.ProviderRef == "" {
+			attempt.ProviderRef = providerOrderNo
+		}
+		if result.Payload != nil {
+			attempt.ProviderPayload = result.Payload
+		}
+		if displayChannelType := strings.TrimSpace(result.DisplayChannelType); displayChannelType != "" {
+			if attempt.ProviderPayload == nil {
+				attempt.ProviderPayload = jsonmap.JSON{}
+			}
+			attempt.ProviderPayload["display_channel_type"] = displayChannelType
+		}
+		if strings.TrimSpace(result.CurrencySent) != "" {
+			attempt.Currency = result.CurrencySent
+		}
+		if strings.TrimSpace(result.AmountSent) != "" {
+			if d, parseErr := decimal.NewFromString(result.AmountSent); parseErr == nil {
+				attempt.Amount = money.Amount{Decimal: d}
+			}
+		}
+		attempt.Status = constants.PaymentStatusPending
+		attempt.UpdatedAt = time.Now()
+
+		txErr := s.paymentRepo.WithinTransaction(func(tx paymentcontract.Transaction) error {
+			if _, lockErr := tx.PaymentChannels().GetByIDForUpdate(channel.ID); lockErr != nil {
+				return ErrPaymentUpdateFailed
+			}
+			current, getErr := tx.Payments().GetByIDForUpdate(attempt.ID)
+			if getErr != nil {
+				return ErrPaymentUpdateFailed
+			}
+			if current == nil || current.Status != constants.PaymentStatusInitiated {
+				return ErrPaymentStatusInvalid
+			}
+			candidates, candErr := listTransferCandidatesFromStore(tx.Payments(), channel.ID, poller.TransferMatchGrace(), time.Now())
+			if candErr != nil {
+				return ErrPaymentUpdateFailed
+			}
+			if hasTransferAmountConflict(candidates, attempt.ID, attempt.ProviderPayload) {
+				return errTransferAmountConflict
+			}
+			if updateErr := tx.Payments().Update(&attempt); updateErr != nil {
+				return ErrPaymentUpdateFailed
+			}
+			return nil
+		})
+		if errors.Is(txErr, errTransferAmountConflict) {
+			log.Warnw("payment_transfer_amount_conflict_retry", "attempt", attemptIdx+1)
+			continue
+		}
+		if txErr != nil {
+			return txErr
+		}
+		*payment = attempt
+		return nil
+	}
+	return ErrPaymentGatewayRequestFailed
+}
+
+func readPayloadText(payload jsonmap.JSON, key string) string {
+	if payload == nil {
+		return ""
+	}
+	switch v := payload[key].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case nil:
+		return ""
+	default:
+		return strings.TrimSpace(fmt.Sprint(v))
+	}
+}
+
+func hasTransferAmountConflict(candidates []paymentdomain.Payment, excludeID uint, payload jsonmap.JSON) bool {
+	targetAmountRaw := readPayloadText(payload, "pay_amount")
+	if targetAmountRaw == "" {
+		return false
+	}
+	targetAmount, err := decimal.NewFromString(targetAmountRaw)
+	if err != nil {
+		return false
+	}
+	targetCurrency := readPayloadText(payload, "pay_currency")
+	for _, cand := range candidates {
+		if cand.ID == excludeID || cand.ProviderPayload == nil {
+			continue
+		}
+		candCurrency := readPayloadText(cand.ProviderPayload, "pay_currency")
+		if targetCurrency != "" && candCurrency != "" && !strings.EqualFold(targetCurrency, candCurrency) {
+			continue
+		}
+		candAmountRaw := readPayloadText(cand.ProviderPayload, "pay_amount")
+		if candAmountRaw == "" {
+			continue
+		}
+		candAmount, candErr := decimal.NewFromString(candAmountRaw)
+		if candErr == nil && candAmount.Equal(targetAmount) {
+			return true
+		}
+	}
+	return false
+}
+
+// lookupTransferPoller 返回渠道对应的 GatewayTransferPoller；渠道不支持时 ok=false。
+func (s *PaymentService) lookupTransferPoller(channel *paymentdomain.PaymentChannel) (paymentcontract.GatewayTransferPoller, bool) {
+	if s.paymentProviderRegistry == nil || channel == nil {
+		return nil, false
+	}
+	provider, ok := s.paymentProviderRegistry.Lookup(channel.ProviderType, channel.ChannelType)
+	if !ok {
+		return nil, false
+	}
+	poller, ok := provider.(paymentcontract.GatewayTransferPoller)
+	return poller, ok
+}
+
+// listTransferCandidatesFromStore 通过 SQL 直接查询渠道下仍可能被收款流水匹配的支付：待支付，或过期不超过宽限期。
+func listTransferCandidatesFromStore(repo paymentcontract.Store, channelID uint, grace time.Duration, now time.Time) ([]paymentdomain.Payment, error) {
+	if repo == nil || channelID == 0 {
+		return nil, nil
+	}
+	from := now.Add(-transferPollLookback)
+	graceCutoff := now.Add(-grace)
+	return repo.ListTransferCandidates(channelID, from, graceCutoff)
+}
+
+// activeTransferPayloads 返回创建支付时需要避开的唯一金额（同渠道候选支付的 ProviderPayload）。
+func (s *PaymentService) activeTransferPayloads(channel *paymentdomain.PaymentChannel, poller paymentcontract.GatewayTransferPoller, excludePaymentID uint) ([]jsonmap.JSON, error) {
+	candidates, err := listTransferCandidatesFromStore(s.paymentRepo, channel.ID, poller.TransferMatchGrace(), time.Now())
+	if err != nil {
+		return nil, err
+	}
+	payloads := make([]jsonmap.JSON, 0, len(candidates))
+	for _, payment := range candidates {
+		if payment.ID == excludePaymentID || payment.ProviderPayload == nil {
+			continue
+		}
+		payloads = append(payloads, payment.ProviderPayload)
+	}
+	return payloads, nil
+}
+
+// PollTransferPayments 对所有「拉取收款流水」类渠道执行一次匹配，确认已到账的支付。
+// 单个渠道失败只记日志，不影响其他渠道；返回本轮确认的支付数。
+func (s *PaymentService) PollTransferPayments(ctx context.Context) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	confirmed := 0
+	for _, providerType := range transferPollProviders {
+		channels, _, err := s.channelRepo.List(paymentcontract.ChannelListFilter{ProviderType: providerType})
+		if err != nil {
+			paymentLogger("provider_type", providerType).Warnw("payment_transfer_poll_list_channels_failed", "error", err)
+			continue
+		}
+		for i := range channels {
+			if ctx.Err() != nil {
+				return confirmed
+			}
+			confirmed += s.pollTransferChannel(ctx, &channels[i])
+		}
+	}
+	return confirmed
+}
+
+func (s *PaymentService) pollTransferChannel(ctx context.Context, channel *paymentdomain.PaymentChannel) int {
+	log := paymentLogger(
+		"channel_id", channel.ID,
+		"provider_type", channel.ProviderType,
+		"channel_type", channel.ChannelType,
+	)
+	poller, ok := s.lookupTransferPoller(channel)
+	if !ok {
+		return 0
+	}
+	now := time.Now()
+	payments, err := listTransferCandidatesFromStore(s.paymentRepo, channel.ID, poller.TransferMatchGrace(), now)
+	if err != nil {
+		log.Warnw("payment_transfer_poll_list_candidates_failed", "error", err)
+		return 0
+	}
+	if len(payments) == 0 {
+		return 0
+	}
+	byID := make(map[uint]*paymentdomain.Payment, len(payments))
+	candidates := make([]paymentcontract.GatewayTransferCandidate, 0, len(payments))
+	for i := range payments {
+		payment := &payments[i]
+		byID[payment.ID] = payment
+		candidates = append(candidates, paymentcontract.GatewayTransferCandidate{
+			PaymentID: payment.ID,
+			CreatedAt: payment.CreatedAt,
+			ExpiresAt: payment.ExpiredAt,
+			Payload:   payment.ProviderPayload,
+		})
+	}
+
+	matches, err := poller.MatchTransfers(ctx, channel.ConfigJSON, candidates, now)
+	if err != nil {
+		log.Warnw("payment_transfer_poll_match_failed", "candidates", len(candidates), "error", err)
+		return 0
+	}
+
+	confirmed := 0
+	for _, match := range matches {
+		payment, ok := byID[match.PaymentID]
+		ref := strings.TrimSpace(match.TransferRef)
+		if !ok || ref == "" {
+			continue
+		}
+		matchLog := log.With("payment_id", payment.ID, "transfer_ref", ref)
+		// 同一笔收款流水只能确认一笔支付。
+		existing, err := s.paymentRepo.GetLatestByProviderRef(ref)
+		if err != nil {
+			matchLog.Warnw("payment_transfer_poll_ref_lookup_failed", "error", err)
+			continue
+		}
+		if existing != nil && existing.ID != payment.ID && strings.EqualFold(existing.ProviderType, payment.ProviderType) {
+			matchLog.Warnw("payment_transfer_poll_ref_already_used", "used_by_payment_id", existing.ID)
+			continue
+		}
+		if _, err := s.HandleCallback(PaymentCallbackInput{
+			PaymentID:   payment.ID,
+			ChannelID:   channel.ID,
+			Status:      constants.PaymentStatusSuccess,
+			ProviderRef: ref,
+			Amount:      payment.Amount,
+			Currency:    payment.Currency,
+			PaidAt:      match.PaidAt,
+			Payload:     jsonmap.JSON{"transfer_match": match.Payload},
+		}); err != nil {
+			matchLog.Errorw("payment_transfer_poll_confirm_failed", "error", err)
+			continue
+		}
+		matchLog.Infow("payment_transfer_poll_confirmed")
+		confirmed++
+	}
+	return confirmed
 }

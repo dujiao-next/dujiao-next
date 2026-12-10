@@ -178,6 +178,10 @@ func (s *PaymentService) applyProviderPayment(input CreatePaymentInput, order *o
 		ReturnURL: resolveTenantReturnURL(input.Context, input.RequestScheme, channel),
 	}
 
+	if poller, isTransferPoller := p.(paymentcontract.GatewayTransferPoller); isTransferPoller {
+		return s.applyTransferProviderPayment(gatewayCtx, poller, channel, payment, providerOrderNo, createInput, log)
+	}
+
 	result, err := p.CreatePayment(gatewayCtx, channel.ConfigJSON, createInput)
 	if err != nil {
 		return mapProviderErrorToService(err)

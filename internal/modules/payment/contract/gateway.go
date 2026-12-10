@@ -27,6 +27,9 @@ type GatewayCreateInput struct {
 	ClientIP       string
 	ChannelType    string
 	Extra          jsonmap.JSON
+	// ActiveTransferPayloads 仅对 GatewayTransferPoller 填充：同一渠道下仍可能被匹配的支付的 ProviderPayload，
+	// 供网关分配不冲突的唯一付款金额。
+	ActiveTransferPayloads []jsonmap.JSON
 }
 
 // GatewayCreateResult 是统一支付网关创建结果。
@@ -118,6 +121,32 @@ type GatewayPayerIPChecker interface {
 	GatewayProvider
 	RequiresPayerIPCheck(cfg jsonmap.JSON) bool
 	QueryPayerIP(ctx context.Context, cfg jsonmap.JSON, input GatewayPayerIPCheckInput) (*GatewayPayerIPCheckResult, error)
+}
+
+// GatewayTransferCandidate 是一笔等待通过收款流水确认的支付。
+type GatewayTransferCandidate struct {
+	PaymentID uint
+	CreatedAt time.Time
+	ExpiresAt *time.Time
+	Payload   jsonmap.JSON
+}
+
+// GatewayTransferMatch 是一条收款流水与一笔支付的匹配结果。
+// TransferRef 是收款方流水的全局唯一编号，同一编号只能确认一笔支付。
+type GatewayTransferMatch struct {
+	PaymentID   uint
+	TransferRef string
+	PaidAt      *time.Time
+	Payload     jsonmap.JSON
+}
+
+// GatewayTransferPoller 是没有异步通知、靠主动拉取收款流水并按唯一金额确认到账的网关能力
+// （如 BinancePay 个人账户收款）。支付服务定时调用 MatchTransfers。
+type GatewayTransferPoller interface {
+	GatewayProvider
+	// TransferMatchGrace 返回支付过期后仍接受匹配的宽限期。
+	TransferMatchGrace() time.Duration
+	MatchTransfers(ctx context.Context, cfg jsonmap.JSON, candidates []GatewayTransferCandidate, now time.Time) ([]GatewayTransferMatch, error)
 }
 
 // GatewayRegistry 是应用层使用的只读网关注册表端口。

@@ -51,12 +51,12 @@
 
       <div class="mt-5 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
         <div>
-          <!-- QR -->
-          <div v-if="showQRCode" class="flex flex-col items-center rounded-xl border bg-secondary p-[22px] text-center">
-            <div class="mb-3 text-[13px] text-muted-foreground">{{ paymentGuideTitle }}</div>
-            <div class="aspect-square w-full max-w-[240px] overflow-hidden rounded-md bg-white p-2"><img :src="qrImageUrl" alt="QR Code" class="h-full w-full object-contain" /></div>
-            <div v-if="qrUsingPayLinkFallback" class="mt-2.5 text-xs text-muted-foreground">{{ t('payment.qrFallbackHint') }}</div>
-            <div v-if="hasCryptoPaymentDetails" class="mt-4 grid w-full gap-2 rounded-md border p-3 text-left">
+          <!-- QR / 链上或账户转账信息 -->
+          <div v-if="showQRCode || hasCryptoPaymentDetails" class="flex flex-col items-center rounded-xl border bg-secondary p-[22px] text-center">
+            <div v-if="showQRCode" class="mb-3 text-[13px] text-muted-foreground">{{ paymentGuideTitle }}</div>
+            <div v-if="showQRCode" class="aspect-square w-full max-w-[240px] overflow-hidden rounded-md bg-white p-2"><img :src="qrImageUrl" alt="QR Code" class="h-full w-full object-contain" /></div>
+            <div v-if="showQRCode && qrUsingPayLinkFallback" class="mt-2.5 text-xs text-muted-foreground">{{ t('payment.qrFallbackHint') }}</div>
+            <div v-if="hasCryptoPaymentDetails" class="grid w-full gap-2 rounded-md border p-3 text-left" :class="{ 'mt-4': showQRCode }">
               <div v-for="item in cryptoPaymentDetails" :key="item.key" class="flex justify-between gap-3 border-b pb-1.5 last:border-b-0 last:pb-0">
                 <span class="flex-none text-xs text-muted-foreground">{{ item.label }}</span>
                 <span class="break-all text-right text-[13px] font-semibold text-foreground">{{ item.value }}<span v-if="item.detail" class="text-muted-foreground"> ({{ item.detail }})</span></span>

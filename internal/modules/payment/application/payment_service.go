@@ -2,6 +2,7 @@ package application
 
 import (
 	"errors"
+	"sync"
 
 	"github.com/dujiao-next/internal/config"
 	"github.com/dujiao-next/internal/logger"
@@ -68,6 +69,7 @@ type PaymentService struct {
 	memberLevelSvc          MemberLevelProgressor
 	paymentProviderRegistry paymentcontract.GatewayRegistry
 	resellerAccounting      resellerAccountingTransactions
+	transferAllocMu         sync.Map // map[uint]*sync.Mutex，按渠道串行化唯一金额分配
 }
 
 type MemberLevelProgressor interface {
