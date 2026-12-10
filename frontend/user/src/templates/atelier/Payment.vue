@@ -83,17 +83,17 @@
         <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div class="space-y-4 lg:col-span-2">
             <div
-              v-if="showQRCode"
+              v-if="showQRCode || hasCryptoPaymentDetails"
               class="flex flex-col items-center justify-center rounded-[18px] border bg-background p-6 text-center"
             >
-              <div class="mb-4 text-sm font-medium text-muted-foreground">{{ paymentGuideTitle }}</div>
-              <div class="aspect-square w-full max-w-[240px] overflow-hidden rounded-[16px] border bg-white p-2.5 shadow-xs">
+              <div v-if="showQRCode" class="mb-4 text-sm font-medium text-muted-foreground">{{ paymentGuideTitle }}</div>
+              <div v-if="showQRCode" class="aspect-square w-full max-w-[240px] overflow-hidden rounded-[16px] border bg-white p-2.5 shadow-xs">
                 <img :src="qrImageUrl" alt="QR Code" class="h-full w-full object-contain" />
               </div>
-              <div v-if="qrUsingPayLinkFallback" class="mt-3 text-xs text-muted-foreground">
+              <div v-if="showQRCode && qrUsingPayLinkFallback" class="mt-3 text-xs text-muted-foreground">
                 {{ t('payment.qrFallbackHint') }}
               </div>
-              <div v-if="hasCryptoPaymentDetails" class="mt-5 w-full max-w-xl space-y-2 rounded-[14px] border bg-card p-4 text-left">
+              <div v-if="hasCryptoPaymentDetails" class="w-full max-w-xl space-y-2 rounded-[14px] border bg-card p-4 text-left" :class="{ 'mt-5': showQRCode }">
                 <div
                   v-for="item in cryptoPaymentDetails"
                   :key="item.key"

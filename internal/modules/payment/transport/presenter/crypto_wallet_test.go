@@ -149,3 +149,14 @@ func TestExtractCryptoWalletInfo_DujiaoPayWrappedPayload(t *testing.T) {
 		t.Fatalf("unexpected info: %+v", info)
 	}
 }
+
+func TestExtractCryptoWalletInfo_BinancePayQR(t *testing.T) {
+	info := ExtractCryptoWalletInfo(constants.PaymentProviderBinancePay, constants.PaymentInteractionQR, jsonmap.JSON{
+		"binance_uid":  "123456789",
+		"pay_amount":   "14.0037",
+		"pay_currency": "USDT",
+	})
+	if info.Address != "123456789" || info.ChainAmount != "14.0037" || info.Chain != constants.PaymentChannelTypeBinancePay || info.TokenID != "USDT" {
+		t.Fatalf("unexpected binancepay info: %+v", info)
+	}
+}

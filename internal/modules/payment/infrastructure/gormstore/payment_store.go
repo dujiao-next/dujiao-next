@@ -289,6 +289,31 @@ func (r *Store) fillPaymentDisplayChannelTypes(payments []paymentdomain.Payment)
 	return nil
 }
 
+// ListTransferCandidates 直接在 SQL 层过滤出仍可能被收款流水匹配的支付记录：
+// 同一渠道、未删除、创建于 createdFrom 之后，且为待支付或过期未超过 graceCutoff。
+func (r *Store) ListTransferCandidates(channelID uint, createdFrom, graceCutoff time.Time) ([]paymentdomain.Payment, error) {
+	if channelID == 0 {
+		return []paymentdomain.Payment{}, nil
+	}
+	var payments []paymentdomain.Payment
+	err := r.db.Model(&paymentdomain.Payment{}).
+		Select("id", "channel_id", "provider_type", "channel_type", "amount", "currency", "status", "created_at", "expired_at", "provider_payload").
+		Where(
+			"deleted_at IS NULL AND channel_id = ? AND created_at >= ? AND (status = ? OR (status = ? AND expired_at IS NOT NULL AND expired_at >= ?))",
+			channelID,
+			createdFrom,
+			constants.PaymentStatusPending,
+			constants.PaymentStatusExpired,
+			graceCutoff,
+		).
+		Order("id desc").
+		Find(&payments).Error
+	if err != nil {
+		return nil, err
+	}
+	return payments, nil
+}
+
 // GetByIDForUpdate 事务中加行锁读取支付单,不存在返回 (nil, nil)。
 func (r *Store) GetByIDForUpdate(id uint) (*paymentdomain.Payment, error) {
 	if id == 0 {
