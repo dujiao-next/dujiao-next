@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"time"
 
 	jobconsumer "github.com/dujiao-next/internal/app/jobs/consumer"
 	"github.com/dujiao-next/internal/config"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/hibiken/asynq"
 )
+
+// paymentPollTransfersTimeout 限制单轮收款流水轮询的执行时长。
+const paymentPollTransfersTimeout = 60 * time.Second
 
 // Service 异步队列服务
 type Service struct {
@@ -104,6 +108,22 @@ func registerPeriodicTasks(scheduler *asynq.Scheduler, consumer *jobconsumer.Con
 			} else {
 				logger.Infow("scheduler_register_inventory_alert_check_ok", "entry_id", entryID)
 			}
+		}
+	}
+	if consumer.PaymentService != nil {
+		// BinancePay 等无异步通知的渠道靠轮询收款流水确认到账；没有待支付记录时不会请求外部接口。
+		// Unique 防止上一轮未结束时堆积任务。
+		task := queue.NewPaymentPollTransfersTask()
+		entryID, err := scheduler.Register("@every 5s", task,
+			asynq.Queue(queue.DefaultQueue),
+			asynq.MaxRetry(0),
+			asynq.Timeout(paymentPollTransfersTimeout),
+			asynq.Unique(paymentPollTransfersTimeout),
+		)
+		if err != nil {
+			logger.Warnw("scheduler_register_payment_poll_transfers_failed", "error", err)
+		} else {
+			logger.Infow("scheduler_register_payment_poll_transfers_ok", "entry_id", entryID)
 		}
 	}
 	if consumer.ProcurementOrderService != nil {
