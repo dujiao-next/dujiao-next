@@ -51,6 +51,9 @@ export function useRechargeOrderDetail() {
   const cryptoWalletAddress = computed(() => String(payment.value?.wallet_address || '').trim())
   const cryptoChainAmount = computed(() => String(payment.value?.chain_amount || '').trim())
   const cryptoChain = computed(() => String(payment.value?.chain || '').trim())
+  // Binance Pay 展示的是收款 Binance ID 而不是链上钱包地址，标签与复制按钮文案需区分。
+  const isBinancePayChain = computed(() => cryptoChain.value.toLowerCase() === 'binancepay')
+  const copyWalletAddressLabel = computed(() => t(isBinancePayChain.value ? 'payment.copyBinanceId' : 'payment.copyWalletAddress'))
   const cryptoTokenID = computed(() => String(payment.value?.token_id || '').trim())
   const cryptoTokenLabel = computed(() => {
     const tokenID = cryptoTokenID.value
@@ -72,6 +75,7 @@ export function useRechargeOrderDetail() {
       eth: 'Ethereum',
       bsc: 'BNB Smart Chain',
       polygon: 'Polygon',
+      binancepay: 'Binance Pay',
     }
     return labels[normalized] || value
   }
@@ -87,7 +91,7 @@ export function useRechargeOrderDetail() {
       details.push({ key: 'amount', label: t('payment.cryptoAmount'), value: cryptoChainAmount.value })
     }
     if (cryptoWalletAddress.value) {
-      details.push({ key: 'wallet_address', label: t('payment.walletAddress'), value: cryptoWalletAddress.value })
+      details.push({ key: 'wallet_address', label: t(isBinancePayChain.value ? 'payment.binanceId' : 'payment.walletAddress'), value: cryptoWalletAddress.value })
     }
     return details
   })
@@ -328,5 +332,6 @@ export function useRechargeOrderDetail() {
     checkPayment,
     handleOpenPayLink,
     handleCopyWalletAddress,
+    copyWalletAddressLabel,
   }
 }

@@ -101,7 +101,7 @@
                 <span class="break-all text-right text-[13px] font-semibold text-foreground">{{ item.value }}<span v-if="item.detail" class="text-muted-foreground"> ({{ item.detail }})</span></span>
               </div>
               <div v-if="cryptoWalletAddress" class="flex items-center justify-end gap-2 pt-1.5">
-                <Button type="button" variant="outline" size="sm" class="rounded-full" @click="handleCopyWalletAddress">{{ t('payment.copyWalletAddress') }}</Button>
+                <Button type="button" variant="outline" size="sm" class="rounded-full" @click="handleCopyWalletAddress">{{ copyWalletAddressLabel }}</Button>
                 <span v-if="walletAddressCopied" class="text-xs text-[color:var(--teal-strong)]">{{ t('payment.copied') }}</span>
               </div>
             </div>
@@ -137,7 +137,7 @@ const { t } = useI18n()
 const {
   loading, checkingPayment, recharge, payment, walletAddressCopied, qrImageUrl,
   isPending, payLink, showTelegramPayHint, qrUsingPayLinkFallback, showQRCode,
-  cryptoWalletAddress, cryptoPaymentDetails, hasCryptoPaymentDetails, customerFeeApplied,
+  cryptoWalletAddress, copyWalletAddressLabel, cryptoPaymentDetails, hasCryptoPaymentDetails, customerFeeApplied,
   rechargeStatusText, rechargeStatusVariant, formatMoney, formatDate,
   loadDetail, checkPayment, handleOpenPayLink, handleCopyWalletAddress,
 } = useRechargeOrderDetail()

@@ -64,7 +64,9 @@ const (
 	PaymentProviderDujiaoPay = "dujiaopay"
 	PaymentProviderOkpay     = "okpay"
 	PaymentProviderTokenpay  = "tokenpay"
-	PaymentProviderWallet    = "wallet"
+	// PaymentProviderBinancePay 内置 Binance Pay 个人账户收款（轮询收款流水，按唯一金额确认到账）。
+	PaymentProviderBinancePay = "binancepay"
+	PaymentProviderWallet     = "wallet"
 )
 
 // 支付渠道类型常量
@@ -80,6 +82,8 @@ const (
 	PaymentChannelTypeUsdcTrc20 = "usdc-trc20"
 	PaymentChannelTypeTrx       = "trx"
 	PaymentChannelTypeBalance   = "balance"
+	// PaymentChannelTypeBinancePay 是 BinancePay 渠道唯一的 channel_type。
+	PaymentChannelTypeBinancePay = "binancepay"
 )
 
 // 支付渠道付款角色常量
@@ -401,6 +405,7 @@ const (
 	TaskDownstreamCallback          = "downstream:callback"
 	TaskBotNotify                   = "bot:notify"
 	TaskTelegramBroadcast           = "telegram:broadcast"
+	TaskPaymentPollTransfers        = "payment:poll_transfers"
 )
 
 // Telegram Bot 群发常量
