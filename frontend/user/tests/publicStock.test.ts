@@ -1,9 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  normalizeAutoStock,
+  resolveAutoStockLimit,
   resolveSkuAvailableStock,
   resolveSkuStockDisplay,
 } from '../src/utils/publicStock.ts'
+
+test('auto stock snapshots keep the same quantity limit from product to checkout', () => {
+  const product = { fulfillment_type: 'auto', stock_display_mode: 'exact' }
+  for (const [raw, expected] of [[-1, null], ['-1', null], [0, 0], [7, 7], [undefined, 0], [-2, 0]] as const) {
+    const sku = { auto_stock_available: raw }
+    assert.equal(resolveSkuAvailableStock(product, sku), expected)
+    assert.equal(resolveAutoStockLimit(normalizeAutoStock(raw)), expected)
+  }
+})
+
+test('hidden auto stock still respects sold out status', () => {
+  const product = { fulfillment_type: 'auto', stock_display_mode: 'hidden' }
+  assert.equal(resolveSkuAvailableStock(product, { stock_status: 'out_of_stock' }), 0)
+  assert.equal(resolveSkuAvailableStock(product, { stock_status: 'unlimited' }), null)
+})
 
 test('hidden public stock does not expose exact sku purchase limit or count', () => {
   const product = { fulfillment_type: 'manual', stock_display_mode: 'status' }
