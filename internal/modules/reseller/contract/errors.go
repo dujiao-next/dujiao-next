@@ -43,6 +43,8 @@ var (
 	ErrWithdrawCurrencyUnavailable = errors.New("reseller withdraw currency unavailable")
 	// ErrWithdrawStatusInvalid 表示提现状态流转不合法。
 	ErrWithdrawStatusInvalid = errors.New("reseller withdraw status invalid")
+	// ErrWithdrawFeeInvalid 表示打款手续费不合法（为负或不小于提现金额）。
+	ErrWithdrawFeeInvalid = errors.New("reseller withdraw fee invalid")
 	// ErrBalanceAccountFrozen 表示余额账户已冻结。
 	ErrBalanceAccountFrozen = errors.New("reseller balance account frozen")
 	// ErrOrderNotFound 表示分销视角下订单不存在。

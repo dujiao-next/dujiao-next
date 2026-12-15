@@ -39,6 +39,7 @@ type WithdrawRequest struct {
 	ID           uint         `gorm:"primarykey" json:"id"`
 	ResellerID   uint         `gorm:"not null;index" json:"reseller_id"`
 	Amount       money.Amount `gorm:"type:decimal(20,2);not null;default:0" json:"amount"`
+	FeeAmount    money.Amount `gorm:"type:decimal(20,2);not null;default:0" json:"fee_amount"`
 	Currency     string       `gorm:"type:varchar(16);not null;index" json:"currency"`
 	Channel      string       `gorm:"type:varchar(64);not null" json:"channel"`
 	Account      string       `gorm:"type:varchar(255);not null" json:"account"`

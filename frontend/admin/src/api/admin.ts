@@ -512,8 +512,8 @@ export const adminAPI = {
     api.get('/admin/resellers/withdraws', { params }),
   rejectResellerWithdraw: (id: number, data: { reason?: string }) =>
     api.post(`/admin/resellers/withdraws/${id}/reject`, data),
-  payResellerWithdraw: (id: number) =>
-    api.post(`/admin/resellers/withdraws/${id}/pay`, {}),
+  payResellerWithdraw: (id: number, data?: { fee_amount?: string }) =>
+    api.post(`/admin/resellers/withdraws/${id}/pay`, data ?? {}),
   getResellerProfiles: (params?: Record<string, unknown>) =>
     api.get('/admin/resellers/profiles', { params }),
   getResellerProfile: (id: number) =>
