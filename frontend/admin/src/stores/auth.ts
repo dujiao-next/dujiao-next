@@ -6,6 +6,7 @@ import {
   type AdminLoginChallengeResponse,
   type AdminLoginPasswordResponse,
 } from '@/api/admin'
+import { cancelSessionKeepAlive, scheduleSessionKeepAlive } from '@/api/session'
 
 const TOKEN_KEY = 'admin_token'
 const ROLES_KEY = 'admin_roles'
@@ -110,6 +111,9 @@ export const useAdminAuthStore = defineStore('adminAuth', {
         this.requiresTotp = false
         this.challengeToken = ''
         this.challengeExpiresAt = ''
+        // 登录前 main.ts 启动时还没有 token，续期定时器不会被排上；
+        // 这里补排一次，否则保持标签页打开也会在 expire_hours 后掉登录。
+        scheduleSessionKeepAlive()
         await this.loadAuthz()
         return { requiresTotp: false }
       } finally {
@@ -133,6 +137,7 @@ export const useAdminAuthStore = defineStore('adminAuth', {
         this.requiresTotp = false
         this.challengeToken = ''
         this.challengeExpiresAt = ''
+        scheduleSessionKeepAlive()
         await this.loadAuthz()
       } finally {
         this.loading = false
@@ -193,6 +198,8 @@ export const useAdminAuthStore = defineStore('adminAuth', {
     logout() {
       this.token = ''
       localStorage.removeItem(TOKEN_KEY)
+      // 登出后必须停掉保活定时器，否则残留的定时续期还会再打一次 refresh。
+      cancelSessionKeepAlive()
       this.clearAuthzCache()
       // 重置合规声明 store，避免下次登录时残留旧状态
       // 动态 import 防止模块加载期循环依赖

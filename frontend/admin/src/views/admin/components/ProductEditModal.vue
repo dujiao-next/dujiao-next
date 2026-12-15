@@ -15,7 +15,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogScrollContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { notifyError } from '@/utils/notify'
+import { confirmAction } from '@/utils/confirm'
 import { getLocalizedText } from '@/utils/format'
+import { hasDraft, useFormDraft } from '@/composables/useFormDraft'
 import { buildAdminCategoryPath, createAdminCategoryChildCountMap, createAdminCategoryMap, flattenAdminCategories, isAdminProductCategorySelectable } from '@/utils/category'
 
 const props = defineProps<{
@@ -202,6 +204,34 @@ const form = reactive({
   sort_order: 0,
   manual_form_schema: { fields: [] as ManualFormField[] },
 })
+
+const productDraftKey = (productId: number | null | undefined) =>
+  productId != null && productId > 0 ? `product-${productId}` : 'product-new'
+
+const productDraft = useFormDraft({
+  key: () => (props.modelValue ? productDraftKey(props.productId) : ''),
+  snapshot: () => JSON.parse(JSON.stringify(form)) as typeof form,
+  apply: (draft) => {
+    Object.assign(form, draft)
+  },
+  hasContent: (draft) =>
+    Object.values(draft.title || {}).some((value) => String(value || '').trim() !== '') ||
+    String(draft.slug || '').trim() !== '',
+})
+
+const offerProductDraftRestore = async (key: string) => {
+  if (!hasDraft(key)) return
+  const restore = await confirmAction({
+    description: t('draft.found'),
+    confirmText: t('draft.restore'),
+    cancelText: t('draft.discard'),
+  })
+  if (restore) {
+    productDraft.restore(key)
+  } else {
+    productDraft.clear(key)
+  }
+}
 
 const loadPaymentChannels = async () => {
   try {
@@ -695,6 +725,7 @@ const handleSubmit = async () => {
     } else {
       await adminAPI.createProduct(payload as unknown as Partial<AdminProduct>)
     }
+    productDraft.clear(productDraftKey(isEditing.value ? form.id : null))
     closeModal()
     emit('success')
   } catch (err: any) {
@@ -716,58 +747,53 @@ const removeTag = (index: number) => {
   form.tags.splice(index, 1)
 }
 
-// Watch productId to determine create vs edit mode and fetch product details
-watch(
-  () => props.productId,
-  async (newId) => {
-    if (!props.modelValue) return
-    currentLang.value = 'zh-CN'
-    if (newId != null && newId > 0) {
-      // Edit mode
-      isEditing.value = true
-      try {
-        const res = await adminAPI.getProduct(newId)
-        const product = res.data.data
-        editingIsMapped.value = Boolean(product.is_mapped)
-        populateForm(product)
-      } catch (err: any) {
-        if (isNotifiedError(err)) return
-        notifyError(t('admin.products.errors.operationFailed', { message: err?.message || '' }))
-        closeModal()
-      }
-    } else {
-      // Create mode
-      isEditing.value = false
-      editingIsMapped.value = false
-      resetForm()
-    }
-  }
-)
+// 打开弹窗 / 切换商品时初始化表单。
+//
+// modelValue 和 productId 会被父组件在同一 tick 内一起改掉（openEditById /
+// openCreateModal），因此合并成一个 watcher，避免重复拉取两次商品、弹两次草稿恢复；
+// 同时用递增的请求序号丢弃过期响应，防止慢请求覆盖后一次打开的状态。
+let loadSeq = 0
 
-// Also handle when modal opens
+const loadProduct = async (productId: number, seq: number) => {
+  try {
+    const res = await adminAPI.getProduct(productId)
+    if (seq !== loadSeq) return
+    const product = res.data.data
+    editingIsMapped.value = Boolean(product.is_mapped)
+    populateForm(product)
+    productDraft.markClean()
+    if (seq !== loadSeq) return
+    void offerProductDraftRestore(productDraftKey(productId))
+  } catch (err: any) {
+    if (seq !== loadSeq) return
+    if (isNotifiedError(err)) return
+    notifyError(t('admin.products.errors.operationFailed', { message: err?.message || '' }))
+    closeModal()
+  }
+}
+
 watch(
-  () => props.modelValue,
-  (newVal) => {
-    if (!newVal) return
+  [() => props.modelValue, () => props.productId],
+  ([visible, productId]) => {
+    if (!visible) {
+      // 关闭时作废仍在飞行中的加载，避免回调在关闭后改写表单。
+      loadSeq += 1
+      return
+    }
     currentLang.value = 'zh-CN'
     if (paymentChannels.value.length === 0) {
       loadPaymentChannels()
     }
-    if (props.productId != null && props.productId > 0) {
+    const seq = ++loadSeq
+    if (productId != null && productId > 0) {
       isEditing.value = true
-      adminAPI.getProduct(props.productId).then((res) => {
-        const product = res.data.data
-        editingIsMapped.value = Boolean(product.is_mapped)
-        populateForm(product)
-      }).catch((err: any) => {
-        if (isNotifiedError(err)) return
-        notifyError(t('admin.products.errors.operationFailed', { message: err?.message || '' }))
-        closeModal()
-      })
+      void loadProduct(productId, seq)
     } else {
       isEditing.value = false
       editingIsMapped.value = false
       resetForm()
+      productDraft.markClean()
+      void offerProductDraftRestore(productDraftKey(null))
     }
   }
 )
