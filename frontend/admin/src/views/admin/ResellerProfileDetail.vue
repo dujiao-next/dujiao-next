@@ -316,7 +316,7 @@ onMounted(fetchDetail)
             <div class="grid gap-4 md:grid-cols-2">
               <div>
                 <div class="text-xs text-muted-foreground">{{ t('admin.resellerProfileDetail.profile.applyReason') }}</div>
-                <p class="mt-2 whitespace-pre-wrap text-sm">{{ profile.apply_reason || '-' }}</p>
+                <p class="mt-2 whitespace-pre-wrap wrap-anywhere text-sm">{{ profile.apply_reason || '-' }}</p>
               </div>
               <div>
                 <div class="text-xs text-muted-foreground">{{ t('admin.resellerProfileDetail.profile.rejectReason') }}</div>
