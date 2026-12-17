@@ -166,6 +166,7 @@ func normalizeSiteBrand(raw interface{}) map[string]interface{} {
 	// site_logo 用于前台导航栏、页脚等页面品牌展示，与浏览器 favicon 的 site_icon 保持独立。
 	result := map[string]interface{}{
 		"site_name":        "",
+		"admin_name":       "",
 		"site_url":         "",
 		"site_icon":        "",
 		"site_logo":        "",
@@ -176,6 +177,7 @@ func normalizeSiteBrand(raw interface{}) map[string]interface{} {
 		return result
 	}
 	result["site_name"] = normalizeSettingText(brandMap["site_name"])
+	result["admin_name"] = normalizeSettingText(brandMap["admin_name"])
 	result["site_url"] = strings.TrimRight(normalizeSettingText(brandMap["site_url"]), "/")
 	result["site_icon"] = normalizeSettingText(brandMap["site_icon"])
 	// 未配置 Logo 时保留空字符串，让前台继续使用各主题原有的 fallback 行为。

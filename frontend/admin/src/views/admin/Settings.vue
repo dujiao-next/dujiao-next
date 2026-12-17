@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { notifyError, notifySuccess } from '@/utils/notify'
+import { useAdminBrandStore } from '@/stores/adminBrand'
 import { applySiteIcon } from '@/utils/favicon'
 import { getImageUrl } from '@/utils/image'
 import { orderEmailSceneKeys } from '@/utils/orderEmailTemplates'
@@ -182,6 +183,7 @@ const isLocalizedFieldNotEmpty = (value: Record<SupportedLanguage, string>) => {
 const form = reactive({
   brand: {
     site_name: '',
+    admin_name: '',
     site_url: '',
     // site_icon 是浏览器 favicon；site_logo 是前台页面 Logo，二者必须独立保存和清除。
     site_icon: '',
@@ -391,6 +393,7 @@ const fetchSettings = async () => {
       const brand = data.brand as Record<string, unknown> | undefined
       if (brand) {
         form.brand.site_name = String(brand.site_name || '')
+        form.brand.admin_name = String(brand.admin_name || '')
         form.brand.site_url = String(brand.site_url || '')
         form.brand.site_icon = String(brand.site_icon || '')
         form.brand.site_logo = String(brand.site_logo || '')
@@ -616,6 +619,7 @@ const saveRegistrationSettings = async () => {
   })
 }
 
+const adminBrand = useAdminBrandStore()
 const saveSiteSettings = async () => {
   const payload = {
     key: 'site_config',
@@ -633,7 +637,9 @@ const saveSiteSettings = async () => {
       default_theme: form.default_theme,
     },
   }
-  await adminAPI.updateSettings(payload)
+  const response = await adminAPI.updateSettings(payload)
+  adminBrand.setName(response.data.data.brand.admin_name)
+  form.brand.admin_name = adminBrand.name
   applySiteIcon(form.brand.site_icon)
 }
 
@@ -957,6 +963,11 @@ onMounted(() => {
               </SelectContent>
             </Select>
             <p class="text-xs text-muted-foreground">{{ t('admin.settings.brand.currencyTip') }}</p>
+          </div>
+          <div class="space-y-2">
+            <label for="admin-name" class="text-xs font-medium text-muted-foreground">{{ t('admin.settings.brand.adminName') }}</label>
+            <Input id="admin-name" v-model="form.brand.admin_name" :placeholder="t('admin.brand')" />
+            <p class="text-xs text-muted-foreground">{{ t('admin.settings.brand.adminNameTip') }}</p>
           </div>
           <div class="space-y-2">
             <label class="text-xs font-medium text-muted-foreground">{{ t('admin.settings.brand.siteUrl') }}</label>
