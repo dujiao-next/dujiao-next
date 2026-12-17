@@ -40,7 +40,16 @@ type publicConfigSettingsAdapter struct {
 }
 
 func (a publicConfigSettingsAdapter) GetConfig(defaults map[string]interface{}) (map[string]interface{}, error) {
-	return a.settings.GetConfig(defaults)
+	data, err := a.settings.GetConfig(defaults)
+	if err != nil {
+		return nil, err
+	}
+	id, err := a.settings.DefaultPaymentChannelID()
+	if err != nil {
+		return nil, err
+	}
+	data[constants.SettingFieldDefaultPaymentChannelID] = id
+	return data, nil
 }
 
 func (a publicConfigSettingsAdapter) GetWalletRechargeChannelIDs() []uint {
