@@ -134,10 +134,11 @@ func TestUpdateSiteSettingNormalized(t *testing.T) {
 
 	result, err := svc.Update(constants.SettingKeySiteConfig, map[string]interface{}{
 		"brand": map[string]interface{}{
-			"site_name": 123,
-			"site_url":  "  https://example.com/path/  ",
-			"site_icon": "  /uploads/site/icon.png  ",
-			"site_logo": "  /uploads/site/logo.png  ",
+			"site_name":  123,
+			"admin_name": "  Demo Admin  ",
+			"site_url":   "  https://example.com/path/  ",
+			"site_icon":  "  /uploads/site/icon.png  ",
+			"site_logo":  "  /uploads/site/logo.png  ",
 		},
 		"contact": map[string]interface{}{
 			"telegram": "  https://t.me/demo  ",
@@ -248,6 +249,9 @@ func TestUpdateSiteSettingNormalized(t *testing.T) {
 	storedBrand, ok := config["brand"].(map[string]interface{})
 	if !ok {
 		t.Fatalf("invalid stored brand payload type: %T", config["brand"])
+	}
+	if brand["admin_name"] != "Demo Admin" || storedBrand["admin_name"] != "Demo Admin" {
+		t.Fatalf("admin name not normalized and stored: %v / %v", brand["admin_name"], storedBrand["admin_name"])
 	}
 	if storedBrand["site_logo"] != "/uploads/site/logo.png" {
 		t.Fatalf("stored brand.site_logo was lost: %v", storedBrand["site_logo"])
@@ -408,7 +412,7 @@ func TestUpdateSiteSettingNormalizedDefaultAbout(t *testing.T) {
 	if !ok {
 		t.Fatalf("invalid brand payload type: %T", result["brand"])
 	}
-	if brand["site_name"] != "" {
+	if brand["site_name"] != "" || brand["admin_name"] != "" {
 		t.Fatalf("unexpected default brand payload: %+v", brand)
 	}
 	if brand["site_url"] != "" {
