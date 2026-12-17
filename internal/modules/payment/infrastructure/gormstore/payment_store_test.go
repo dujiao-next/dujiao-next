@@ -439,3 +439,107 @@ func TestLatestPaymentRestoreExcludesLegacyFeeLinksAndSupersededRows(t *testing.
 		t.Fatalf("unexpected superseded payment: %+v", stored)
 	}
 }
+
+func TestListTransferCandidatesFiltersByChannelStatusAndWindow(t *testing.T) {
+	repo, db := setupStoreTest(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	createdFrom := now.Add(-48 * time.Hour)
+	expiredAfter := now.Add(-30 * time.Minute)
+	expiredRecently := now.Add(-5 * time.Minute)
+	expiredLongAgo := now.Add(-2 * time.Hour)
+	deletedAt := now
+
+	type fixture struct {
+		name      string
+		channelID uint
+		status    string
+		createdAt time.Time
+		expiredAt *time.Time
+		deletedAt *time.Time
+		want      bool
+	}
+	fixtures := []fixture{
+		{name: "pending", channelID: 1, status: constants.PaymentStatusPending, createdAt: now.Add(-time.Hour), want: true},
+		{name: "expired-in-grace", channelID: 1, status: constants.PaymentStatusExpired, createdAt: now.Add(-time.Hour), expiredAt: &expiredRecently, want: true},
+		{name: "expired-after-grace", channelID: 1, status: constants.PaymentStatusExpired, createdAt: now.Add(-3 * time.Hour), expiredAt: &expiredLongAgo},
+		{name: "expired-without-time", channelID: 1, status: constants.PaymentStatusExpired, createdAt: now.Add(-time.Hour)},
+		{name: "success", channelID: 1, status: constants.PaymentStatusSuccess, createdAt: now.Add(-time.Hour)},
+		{name: "failed", channelID: 1, status: constants.PaymentStatusFailed, createdAt: now.Add(-time.Hour)},
+		{name: "initiated", channelID: 1, status: constants.PaymentStatusInitiated, createdAt: now.Add(-time.Hour)},
+		{name: "pending-too-old", channelID: 1, status: constants.PaymentStatusPending, createdAt: now.Add(-72 * time.Hour)},
+		{name: "pending-other-channel", channelID: 2, status: constants.PaymentStatusPending, createdAt: now.Add(-time.Hour)},
+		{name: "pending-deleted", channelID: 1, status: constants.PaymentStatusPending, createdAt: now.Add(-time.Hour), deletedAt: &deletedAt},
+	}
+	wantIDs := map[uint]string{}
+	for _, f := range fixtures {
+		payment := paymentdomain.Payment{
+			OrderID: 1, ChannelID: f.channelID, ProviderType: constants.PaymentProviderBinancePay,
+			ChannelType: constants.PaymentChannelTypeBinancePay, InteractionMode: constants.PaymentInteractionQR,
+			Amount: money.FromDecimal(decimal.RequireFromString("10.00")), Currency: "USDT", Status: f.status,
+			ProviderPayload: jsonmap.JSON{"pay_amount": "10.0001", "pay_currency": "USDT"},
+			CreatedAt:       f.createdAt, UpdatedAt: f.createdAt, ExpiredAt: f.expiredAt, DeletedAt: f.deletedAt,
+		}
+		if err := db.Create(&payment).Error; err != nil {
+			t.Fatalf("create %s failed: %v", f.name, err)
+		}
+		if f.want {
+			wantIDs[payment.ID] = f.name
+		}
+	}
+
+	got, err := repo.ListTransferCandidates(1, createdFrom, expiredAfter, 100)
+	if err != nil {
+		t.Fatalf("ListTransferCandidates: %v", err)
+	}
+	if len(got) != len(wantIDs) {
+		t.Fatalf("got %d candidates, want %d: %+v", len(got), len(wantIDs), got)
+	}
+	for _, payment := range got {
+		if _, ok := wantIDs[payment.ID]; !ok {
+			t.Fatalf("unexpected candidate id=%d status=%s", payment.ID, payment.Status)
+		}
+		if payment.ProviderPayload["pay_amount"] != "10.0001" || payment.Amount.String() != "10.00" {
+			t.Fatalf("candidate fields not loaded: %+v", payment)
+		}
+	}
+
+	limited, err := repo.ListTransferCandidates(1, createdFrom, expiredAfter, 1)
+	if err != nil || len(limited) != 1 {
+		t.Fatalf("limit not applied: len=%d err=%v", len(limited), err)
+	}
+
+	empty, err := repo.ListTransferCandidates(0, createdFrom, expiredAfter, 100)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("channel 0 should return nothing: len=%d err=%v", len(empty), err)
+	}
+}
+
+func TestChannelStoreGetByIDForUpdate(t *testing.T) {
+	_, db := setupStoreTest(t)
+	channels := NewChannelStore(db)
+	now := time.Now().UTC().Truncate(time.Second)
+	channel := paymentdomain.PaymentChannel{
+		Name: "binance", ProviderType: constants.PaymentProviderBinancePay, ChannelType: constants.PaymentChannelTypeBinancePay,
+		InteractionMode: constants.PaymentInteractionQR, IsActive: true, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.Create(&channel).Error; err != nil {
+		t.Fatalf("create channel failed: %v", err)
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		locked, err := NewChannelStore(tx).GetByIDForUpdate(channel.ID)
+		if err != nil {
+			return err
+		}
+		if locked == nil || locked.ID != channel.ID {
+			t.Fatalf("locked channel = %+v", locked)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("GetByIDForUpdate in transaction: %v", err)
+	}
+	missing, err := channels.GetByIDForUpdate(channel.ID + 100)
+	if err != nil || missing != nil {
+		t.Fatalf("missing channel should return (nil, nil), got %+v %v", missing, err)
+	}
+}

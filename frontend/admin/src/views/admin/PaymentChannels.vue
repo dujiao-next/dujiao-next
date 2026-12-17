@@ -120,6 +120,7 @@ const providerTypeLabel = (value?: string) => {
     okpay: t('admin.paymentChannels.providerTypes.okpay'),
     dujiaopay: t('admin.paymentChannels.providerTypes.dujiaopay'),
     tokenpay: t('admin.paymentChannels.providerTypes.tokenpay'),
+    binancepay: t('admin.paymentChannels.providerTypes.binancepay'),
   }
   return map[value || ''] || value || '-'
 }
@@ -137,6 +138,7 @@ const channelTypeLabel = (value?: string) => {
     trx: t('admin.paymentChannels.channelTypes.trx'),
     bepusdt: t('admin.paymentChannels.channelTypes.bepusdtCashier'),
     epusdt: t('admin.paymentChannels.channelTypes.epusdt'),
+    binancepay: t('admin.paymentChannels.channelTypes.binancepay'),
     'tron-usdt': t('admin.paymentChannels.channelTypes.tronUsdt'),
     'tron-trx': t('admin.paymentChannels.channelTypes.tronTrx'),
     'ethereum-usdt': t('admin.paymentChannels.channelTypes.ethereumUsdt'),
@@ -183,6 +185,10 @@ const resolveChannelTypeDisplay = (channel: AdminPaymentChannel) => {
       return `${token}.${network}`
     }
     return channelTypeLabel(channel.channel_type)
+  }
+  if (channel.provider_type === 'binancepay') {
+    const currency = String(channel.config_json?.currency || '').trim().toUpperCase()
+    return `${channelTypeLabel('binancepay')} · ${currency || 'USDT'}`
   }
   if (channel.provider_type === 'okpay') {
     const coin = resolveOkpayConfiguredCoin(channel.config_json)
@@ -340,6 +346,7 @@ watch(
               <SelectItem value="epusdt">{{ t('admin.paymentChannels.providerTypes.epusdt') }}</SelectItem>
               <SelectItem value="okpay">{{ t('admin.paymentChannels.providerTypes.okpay') }}</SelectItem>
               <SelectItem value="tokenpay">{{ t('admin.paymentChannels.providerTypes.tokenpay') }}</SelectItem>
+              <SelectItem value="binancepay">{{ t('admin.paymentChannels.providerTypes.binancepay') }}</SelectItem>
             </SelectContent>
           </Select>
         </div>

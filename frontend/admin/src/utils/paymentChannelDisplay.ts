@@ -29,6 +29,7 @@ export const providerTypeLabel = (t: TranslateFn, value?: string) => {
     bepusdt: t('admin.paymentChannels.providerTypes.bepusdt'),
     epusdt: t('admin.paymentChannels.providerTypes.epusdt'),
     tokenpay: t('admin.paymentChannels.providerTypes.tokenpay'),
+    binancepay: t('admin.paymentChannels.providerTypes.binancepay'),
     wallet: t('admin.paymentChannels.providerTypes.wallet'),
   }
   if (!value) return '-'
@@ -48,6 +49,7 @@ export const channelTypeLabel = (t: TranslateFn, value?: string) => {
     trx: t('admin.paymentChannels.channelTypes.trx'),
     bepusdt: t('admin.paymentChannels.channelTypes.bepusdtCashier'),
     epusdt: t('admin.paymentChannels.channelTypes.epusdtCashier'),
+    binancepay: t('admin.paymentChannels.channelTypes.binancepay'),
     balance: t('admin.paymentChannels.channelTypes.balance'),
   }
   if (!value) return '-'

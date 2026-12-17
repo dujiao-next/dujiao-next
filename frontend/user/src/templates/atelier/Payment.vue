@@ -107,7 +107,7 @@
                 </div>
                 <div v-if="cryptoWalletAddress" class="flex flex-wrap items-center justify-end gap-2 pt-1.5">
                   <Button variant="secondary" size="sm" class="rounded-[9px] font-semibold" @click="handleCopyWalletAddress">
-                    {{ t('payment.copyWalletAddress') }}
+                    {{ copyWalletAddressLabel }}
                   </Button>
                   <span v-if="walletAddressCopied" class="text-xs font-medium text-success">{{ t('payment.copied') }}</span>
                 </div>
@@ -371,7 +371,7 @@
                   </div>
                   <div v-if="cryptoWalletAddress" class="flex flex-wrap items-center gap-2 pt-1">
                     <Button variant="secondary" size="sm" class="rounded-[9px] font-semibold" @click="handleCopyWalletAddress">
-                      {{ t('payment.copyWalletAddress') }}
+                      {{ copyWalletAddressLabel }}
                     </Button>
                     <span v-if="walletAddressCopied" class="text-xs text-success">{{ t('payment.copied') }}</span>
                   </div>
@@ -469,7 +469,7 @@ const {
   backLink, showGuestAuthForm, walletOnlyPayment, showBalanceOption, configReady, channels,
   selectedChannel, selectedChannelName, cachedChannelName, resultChannelName, interactionLabel,
   paymentResultTitle, paymentGuideTitle, paymentGuideTip, showPayLink, showTelegramPayHint, payLinkOpenedTip,
-  cryptoWalletAddress, cryptoPaymentDetails, hasCryptoPaymentDetails, qrUsingPayLinkFallback, showQRCode, qrImageUrl,
+  cryptoWalletAddress, copyWalletAddressLabel, cryptoPaymentDetails, hasCryptoPaymentDetails, qrUsingPayLinkFallback, showQRCode, qrImageUrl,
   orderExpired, orderCanceled, paymentAlert, countdownExpired, countdownText, showCountdown, showResultView, pollingActive, orderItems,
   customerFeeApplied, customerFeeAmountDisplay, payableAmountDisplay, walletBalanceDisplay,
   expectedWalletPaidDisplay, expectedOnlinePayDisplay, expectedOnlinePayCents, requiresOnlineChannel,

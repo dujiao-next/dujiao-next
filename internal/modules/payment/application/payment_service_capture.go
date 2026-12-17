@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dujiao-next/internal/constants"
@@ -285,4 +286,196 @@ func (s *PaymentService) GetWalletRechargeRefundFeeSnapshot(id uint) (walletcont
 		return walletcontract.RechargeRefundFeeSnapshot{PaymentAmount: payment.Amount, PaymentFee: payment.FeeAmount}, nil
 	}
 	return walletcontract.RechargeRefundFeeSnapshot{}, nil
+}
+
+const (
+	// transferPollLookback 限定候选支付的创建时间范围；超过该时长仍未到账的支付不再自动匹配。
+	transferPollLookback = 48 * time.Hour
+	// transferCandidateLimit 是单个渠道一次加载的候选支付上限，防止异常堆积时无界扫描。
+	transferCandidateLimit = 1000
+	// transferAllocMaxAttempts 是唯一金额在写入事务内复检冲突后重新分配的最大次数。
+	transferAllocMaxAttempts = 3
+)
+
+// transferPollProviders 是通过主动拉取收款流水确认到账的 provider_type。
+var transferPollProviders = []string{constants.PaymentProviderBinancePay}
+
+// errTransferMatchKeyConflict 表示刚分配的唯一金额已被同渠道其他候选支付占用，需要重新分配。
+var errTransferMatchKeyConflict = errors.New("transfer match key conflict")
+
+// transferChannelLocks 按渠道串行化同一进程内的唯一金额分配，减少并发建单时的冲突重试；
+// 跨进程 / 多实例的正确性由写入事务内的渠道行锁 + 冲突复检保证。
+var transferChannelLocks sync.Map
+
+// lockTransferChannel 获取渠道级分配锁，返回解锁函数。
+func lockTransferChannel(channelID uint) func() {
+	value, _ := transferChannelLocks.LoadOrStore(channelID, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// lookupTransferPoller 返回渠道对应的 GatewayTransferPoller；渠道不支持时 ok=false。
+func (s *PaymentService) lookupTransferPoller(channel *paymentdomain.PaymentChannel) (paymentcontract.GatewayTransferPoller, bool) {
+	if s.paymentProviderRegistry == nil || channel == nil {
+		return nil, false
+	}
+	provider, ok := s.paymentProviderRegistry.Lookup(channel.ProviderType, channel.ChannelType)
+	if !ok {
+		return nil, false
+	}
+	poller, ok := provider.(paymentcontract.GatewayTransferPoller)
+	return poller, ok
+}
+
+// listTransferCandidates 返回渠道下仍可能被收款流水匹配的支付：待支付，或过期不超过宽限期。
+// 过滤在 SQL 中完成；store 可以是全局仓储，也可以是事务内仓储。
+func listTransferCandidates(store paymentcontract.Store, channelID uint, grace time.Duration, now time.Time) ([]paymentdomain.Payment, error) {
+	payments, err := store.ListTransferCandidates(channelID, now.Add(-transferPollLookback), now.Add(-grace), transferCandidateLimit)
+	if err != nil {
+		return nil, err
+	}
+	if len(payments) >= transferCandidateLimit {
+		paymentLogger("channel_id", channelID).Warnw("payment_transfer_candidates_truncated", "limit", transferCandidateLimit)
+	}
+	return payments, nil
+}
+
+// activeTransferPayloads 返回创建支付时需要避开的唯一金额（同渠道候选支付的 ProviderPayload）。
+func (s *PaymentService) activeTransferPayloads(channel *paymentdomain.PaymentChannel, poller paymentcontract.GatewayTransferPoller, excludePaymentID uint) ([]jsonmap.JSON, error) {
+	candidates, err := listTransferCandidates(s.paymentRepo, channel.ID, poller.TransferMatchGrace(), time.Now())
+	if err != nil {
+		return nil, err
+	}
+	payloads := make([]jsonmap.JSON, 0, len(candidates))
+	for _, payment := range candidates {
+		if payment.ID == excludePaymentID || payment.ProviderPayload == nil {
+			continue
+		}
+		payloads = append(payloads, payment.ProviderPayload)
+	}
+	return payloads, nil
+}
+
+// ensureTransferMatchKeyUnique 在写入支付记录的事务内复检唯一金额：先锁定渠道行串行化同渠道的分配，
+// 再经事务句柄重新读取候选支付；若已有其他候选占用相同匹配键，返回 errTransferMatchKeyConflict。
+func ensureTransferMatchKeyUnique(tx paymentcontract.Transaction, poller paymentcontract.GatewayTransferPoller, channelID uint, payment *paymentdomain.Payment, now time.Time) error {
+	key := poller.TransferMatchKey(payment.ProviderPayload)
+	if key == "" {
+		return nil
+	}
+	if _, err := tx.PaymentChannels().GetByIDForUpdate(channelID); err != nil {
+		return ErrPaymentUpdateFailed
+	}
+	candidates, err := listTransferCandidates(tx.Payments(), channelID, poller.TransferMatchGrace(), now)
+	if err != nil {
+		return ErrPaymentUpdateFailed
+	}
+	for i := range candidates {
+		if candidates[i].ID == payment.ID {
+			continue
+		}
+		if poller.TransferMatchKey(candidates[i].ProviderPayload) == key {
+			return errTransferMatchKeyConflict
+		}
+	}
+	return nil
+}
+
+// PollTransferPayments 对所有「拉取收款流水」类渠道执行一次匹配，确认已到账的支付。
+// 单个渠道失败只记日志，不影响其他渠道；返回本轮确认的支付数。
+func (s *PaymentService) PollTransferPayments(ctx context.Context) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	confirmed := 0
+	for _, providerType := range transferPollProviders {
+		channels, _, err := s.channelRepo.List(paymentcontract.ChannelListFilter{ProviderType: providerType})
+		if err != nil {
+			paymentLogger("provider_type", providerType).Warnw("payment_transfer_poll_list_channels_failed", "error", err)
+			continue
+		}
+		for i := range channels {
+			if ctx.Err() != nil {
+				return confirmed
+			}
+			confirmed += s.pollTransferChannel(ctx, &channels[i])
+		}
+	}
+	return confirmed
+}
+
+func (s *PaymentService) pollTransferChannel(ctx context.Context, channel *paymentdomain.PaymentChannel) int {
+	log := paymentLogger(
+		"channel_id", channel.ID,
+		"provider_type", channel.ProviderType,
+		"channel_type", channel.ChannelType,
+	)
+	poller, ok := s.lookupTransferPoller(channel)
+	if !ok {
+		return 0
+	}
+	now := time.Now()
+	payments, err := listTransferCandidates(s.paymentRepo, channel.ID, poller.TransferMatchGrace(), now)
+	if err != nil {
+		log.Warnw("payment_transfer_poll_list_candidates_failed", "error", err)
+		return 0
+	}
+	if len(payments) == 0 {
+		return 0
+	}
+	byID := make(map[uint]*paymentdomain.Payment, len(payments))
+	candidates := make([]paymentcontract.GatewayTransferCandidate, 0, len(payments))
+	for i := range payments {
+		payment := &payments[i]
+		byID[payment.ID] = payment
+		candidates = append(candidates, paymentcontract.GatewayTransferCandidate{
+			PaymentID: payment.ID,
+			CreatedAt: payment.CreatedAt,
+			ExpiresAt: payment.ExpiredAt,
+			Payload:   payment.ProviderPayload,
+		})
+	}
+
+	matches, err := poller.MatchTransfers(ctx, channel.ConfigJSON, candidates, now)
+	if err != nil {
+		log.Warnw("payment_transfer_poll_match_failed", "candidates", len(candidates), "error", err)
+		return 0
+	}
+
+	confirmed := 0
+	for _, match := range matches {
+		payment, ok := byID[match.PaymentID]
+		ref := strings.TrimSpace(match.TransferRef)
+		if !ok || ref == "" {
+			continue
+		}
+		matchLog := log.With("payment_id", payment.ID, "transfer_ref", ref)
+		// 同一笔收款流水只能确认一笔支付。
+		existing, err := s.paymentRepo.GetLatestByProviderRef(ref)
+		if err != nil {
+			matchLog.Warnw("payment_transfer_poll_ref_lookup_failed", "error", err)
+			continue
+		}
+		if existing != nil && existing.ID != payment.ID && strings.EqualFold(existing.ProviderType, payment.ProviderType) {
+			matchLog.Warnw("payment_transfer_poll_ref_already_used", "used_by_payment_id", existing.ID)
+			continue
+		}
+		if _, err := s.HandleCallback(PaymentCallbackInput{
+			PaymentID:   payment.ID,
+			ChannelID:   channel.ID,
+			Status:      constants.PaymentStatusSuccess,
+			ProviderRef: ref,
+			Amount:      payment.Amount,
+			Currency:    payment.Currency,
+			PaidAt:      match.PaidAt,
+			Payload:     jsonmap.JSON{"transfer_match": match.Payload},
+		}); err != nil {
+			matchLog.Errorw("payment_transfer_poll_confirm_failed", "error", err)
+			continue
+		}
+		matchLog.Infow("payment_transfer_poll_confirmed")
+		confirmed++
+	}
+	return confirmed
 }
