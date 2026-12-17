@@ -138,3 +138,18 @@ func TestPaymentFeeConfigDefaultsSafeAndNormalizesSwitches(t *testing.T) {
 		t.Fatalf("payment fee config mismatch: %#v", got)
 	}
 }
+
+func TestDefaultPaymentChannelID(t *testing.T) {
+	s := NewService(newMockSettingRepo())
+	if id, err := s.DefaultPaymentChannelID(); err != nil || id != 0 {
+		t.Fatalf("unset: %d %v", id, err)
+	}
+	for _, value := range []any{uint(2), float64(2)} {
+		if _, err := s.Update(constants.SettingKeyCheckoutConfig, map[string]interface{}{constants.SettingFieldDefaultPaymentChannelID: value}); err != nil {
+			t.Fatal(err)
+		}
+		if id, err := s.DefaultPaymentChannelID(); err != nil || id != 2 {
+			t.Fatalf("stored: %d %v", id, err)
+		}
+	}
+}

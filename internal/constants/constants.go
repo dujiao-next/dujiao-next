@@ -491,6 +491,8 @@ const (
 	SettingKeyWalletConfig        = "wallet_config"
 	SettingFieldWalletOnlyPayment = "wallet_only_payment"
 
+	SettingKeyCheckoutConfig               = "checkout_config"
+	SettingFieldDefaultPaymentChannelID    = "default_payment_channel_id"
 	SettingKeyPaymentConfig                = "payment_config"
 	SettingFieldCustomerFeeEnabled         = "customer_fee_enabled"
 	SettingFieldReuseLegacyOrderFeePayment = "reuse_legacy_order_fee_payment"
