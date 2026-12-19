@@ -278,6 +278,48 @@ the process — including indirectly, by calling a service that queries on its o
 settings you need *before* opening the transaction, and keep outbound HTTP calls (payment
 gateways and the like) outside it.
 
+## Optional Stapleport Collect channels
+
+Choose one EPay channel per network. Keep the test channel on a staging store with its own
+inventory. A pending order can reserve stock until cancellation or expiry.
+
+| Admin channel | Gateway setting | Buyer pays | Store behavior |
+| --- | --- | --- | --- |
+| Stapleport Testnet (78756) USDSP (no fulfillment) | `EPAY_NETWORK=sp-testnet` | USDSP on chain 78756 | `test_paid` has status 0. Orders stay unpaid and wallets receive no credit. |
+| BSC USDT | `EPAY_NETWORK=bsc` | Real USDT on BNB Smart Chain (56) | A valid signed notification and a matching paid gateway query are both required. |
+
+1. Install [Stapleport Collect EPay 0.1.0](https://collect.stapleport.com/downloads/stapleport-collect-epay-0.1.0.zip)
+   per its Node.js 24 instructions. Keep the SDK beside the gateway. Use a separate HTTPS
+   `EPAY_ORIGIN`, public settlement address (`EPAY_TREASURY`), persistent SQLite database
+   (`EPAY_DB`), numeric `EPAY_PID` and unique `EPAY_KEY` (32 random bytes encoded as hex)
+   per gateway. Keep wallet keys out of both services.
+2. Set `EPAY_NOTIFY_URL=https://shop.example.com/api/v1/payments/callback` using your shop domain.
+   Allow signed GET notifications over public IPv4 without redirects. Set `EPAY_RETURN_URL` to a
+   separate, display-only HTTPS page such as `https://shop.example.com/receipt`. Both URLs must be
+   fixed, with no query or fragment. Strip the return query before loading assets. The browser
+   return never authorizes fulfillment.
+3. For EUR pricing and the interactive payment page, use the
+   [hosted checkout](https://github.com/ZWJKFLC/collect-checkout/tree/main/checkout).
+   From its `checkout` directory, run `npm ci --ignore-scripts`, `npm test` and `npm run build`.
+   Start `EPAY_DIR=/absolute/path/to/Stapleport_EPay node server.mjs` as the only gateway process.
+   Proxy `/mapi.php`, `/api.php`, `/submit.php`, `/pay/*`, `/status/*` and `/fx/eur` to it.
+   Disable caching and logging of private URLs, query strings and request bodies.
+4. In the admin panel add a new EPay channel from the table (V1, redirect). Enter the exact
+   `EPAY_ORIGIN` without a trailing slash, merchant ID, key and both URLs. Use the main site only.
+   Tenant return overrides and per-order return parameters are unsupported. Disable balance
+   payment for Stapleport Testnet (78756). Mixed balance payments and manual confirmation are blocked on this network.
+
+USD orders keep the existing one-for-one quote. For EUR, the store fetches the gateway's ECB
+USD-per-EUR rate via `GET /fx/eur` and rounds the final converted payment up to cents once.
+For example, EUR 0.99 at 1.0710 requests 1.07 payment units. The store rejects missing quotes, future
+dates and quotes older than four UTC calendar days. Reopening a pending payment reuses
+its quote. The merchant bears exchange risk. Confirmation and treasury settlement are separate.
+
+The hosted page supports wallet network switching, payment, address copy, an address-only QR,
+countdown, status refresh and explorer links. Stapleport Testnet (78756) also offers a faucet and a temporary browser
+wallet option for amounts below 100 USDSP, subject to faucet limits. Verify the chain and
+address in the wallet. Run `go test ./internal/modules/payment/... -run '^TestCollect'` offline.
+
 ## Online Documentation
 
 - https://dujiao-next.com

@@ -61,6 +61,8 @@ func newPaymentProviderRegistry() *paymentprovider.Registry {
 	registry.Register(constants.PaymentProviderOfficial, constants.PaymentChannelTypeWechat, wechatpayadapter.NewWechatpayAdapter())
 	registry.Register(constants.PaymentProviderOfficial, constants.PaymentChannelTypeAlipay, alipayadapter.NewAlipayAdapter())
 	registry.Register(constants.PaymentProviderEpay, "", epayadapter.NewEpayAdapter())
+	registry.Register(constants.PaymentProviderEpay, constants.PaymentChannelTypeBscUsdt, epayadapter.NewCollectAdapter())
+	registry.Register(constants.PaymentProviderEpay, constants.PaymentChannelTypeSpUsdsp, epayadapter.NewCollectTestAdapter())
 	registry.Register(constants.PaymentProviderEpusdt, "", epusdtadapter.NewEpusdtAdapter())
 	registry.Register(constants.PaymentProviderBepusdt, "", bepusdtadapter.NewBepusdtAdapter())
 	registry.Register(constants.PaymentProviderDujiaoPay, "", dujiaopayadapter.NewDujiaoPayAdapter())

@@ -190,10 +190,16 @@ const dujiaopayConfig = reactive({
   cancel_url: '',
 })
 
-const epayChannelOptions = [
+const commonChannelOptions = [
   { value: 'wechat', label: 'admin.paymentChannels.channelTypes.wechat' },
   { value: 'alipay', label: 'admin.paymentChannels.channelTypes.alipay' },
   { value: 'qqpay', label: 'admin.paymentChannels.channelTypes.qqpay' },
+]
+
+const epayChannelOptions = [
+  ...commonChannelOptions,
+  { value: 'bsc-usdt', label: 'admin.paymentChannels.channelTypes.bscUsdt' },
+  { value: 'sp-usdsp', label: 'admin.paymentChannels.channelTypes.spUsdsp' },
 ]
 
 const officialChannelOptions = [
@@ -219,7 +225,7 @@ const okpayChannelOptions = [
 const dujiaopayDefaultTokenID = 'tron-usdt'
 
 const channelOptions = [
-  ...epayChannelOptions,
+  ...commonChannelOptions,
   ...officialChannelOptions,
   ...okpayChannelOptions,
 ]
@@ -257,7 +263,12 @@ const formChannelOptions = computed(() => {
   return channelOptions
 })
 
+const isCollect = computed(() => form.provider_type === 'epay' && ['bsc-usdt', 'sp-usdsp'].includes(form.channel_type))
+
 const interactionModeOptions = computed(() => {
+  if (isCollect.value) {
+    return [{ value: 'redirect', label: 'admin.paymentChannels.interactionModes.redirect' }]
+  }
   if (form.provider_type === 'epay') {
     return [
       { value: 'qr', label: 'admin.paymentChannels.interactionModes.qr' },
@@ -902,6 +913,15 @@ watch(
   }
 )
 
+watch(isCollect, (selected) => {
+  if (selected) {
+    epayConfig.epay_version = 'v1'
+    epayConfig.target_currency = ''
+    epayConfig.exchange_rate = ''
+    epayConfig.check_payer_ip = false
+  }
+})
+
 watch(
   () => form.channel_type,
   () => {
@@ -1289,7 +1309,7 @@ const closeModal = () => {
           <div v-if="form.provider_type !== 'tokenpay' && form.provider_type !== 'bepusdt' && form.provider_type !== 'epusdt' && form.provider_type !== 'dujiaopay'" class="min-w-0">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.channelType') }}</label>
             <Select v-model="form.channel_type">
-              <SelectTrigger class="h-9 w-full">
+              <SelectTrigger :class="isCollect ? 'h-auto min-h-9 w-full [&>span]:whitespace-normal [&>span]:text-balance' : 'h-9 w-full'">
                 <SelectValue :placeholder="t('admin.paymentChannels.channelTypes.wechat')" />
               </SelectTrigger>
               <SelectContent>
@@ -1372,7 +1392,7 @@ const closeModal = () => {
           <div class="grid grid-cols-1 gap-4 md:grid-cols-2 [&>*]:min-w-0">
             <div class="min-w-0">
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.epayVersion') }}</label>
-              <Select v-model="epayConfig.epay_version">
+              <Select v-model="epayConfig.epay_version" :disabled="isCollect">
                 <SelectTrigger class="h-9 w-full">
                   <SelectValue placeholder="v1" />
                 </SelectTrigger>
@@ -1384,7 +1404,7 @@ const closeModal = () => {
             </div>
             <div class="min-w-0">
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.gatewayUrl') }}</label>
-              <Input v-model="epayConfig.gateway_url" :placeholder="t('admin.paymentChannels.modal.gatewayUrlPlaceholder')" />
+              <Input v-model="epayConfig.gateway_url" :placeholder="isCollect ? 'https://gateway.example.com' : t('admin.paymentChannels.modal.gatewayUrlPlaceholder')" />
             </div>
             <div class="min-w-0">
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.merchantId') }}</label>
@@ -1410,15 +1430,15 @@ const closeModal = () => {
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.returnUrl') }}</label>
               <Input v-model="epayConfig.return_url" :placeholder="t('admin.paymentChannels.modal.returnUrlPlaceholder')" />
             </div>
-            <div class="min-w-0">
+            <div v-if="!isCollect" class="min-w-0">
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.targetCurrency') }}</label>
               <Input v-model="epayConfig.target_currency" :placeholder="t('admin.paymentChannels.modal.targetCurrencyPlaceholder')" />
             </div>
-            <div class="min-w-0">
+            <div v-if="!isCollect" class="min-w-0">
               <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.exchangeRate') }}</label>
               <Input v-model="epayConfig.exchange_rate" :placeholder="t('admin.paymentChannels.modal.exchangeRatePlaceholder')" />
             </div>
-            <div class="min-w-0 md:col-span-2 rounded-lg border border-border bg-background/60 p-3">
+            <div v-if="!isCollect" class="min-w-0 md:col-span-2 rounded-lg border border-border bg-background/60 p-3">
               <div class="flex items-center gap-2">
                 <Switch v-model="epayConfig.check_payer_ip" />
                 <Label class="text-xs font-medium text-foreground">{{ t('admin.paymentChannels.modal.epayCheckPayerIP') }}</Label>
@@ -1426,7 +1446,7 @@ const closeModal = () => {
               <div class="mt-1.5 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.epayCheckPayerIPHint') }}</div>
             </div>
           </div>
-          <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.epayHint') }}</div>
+          <div class="mt-3 text-xs text-muted-foreground">{{ t(isCollect ? 'admin.paymentChannels.modal.collectHint' : 'admin.paymentChannels.modal.epayHint') }}</div>
         </div>
 
         <div v-if="form.provider_type === 'official' && form.channel_type === 'paypal'" class="min-w-0 rounded-xl border border-border bg-muted/20 p-4 overflow-hidden">

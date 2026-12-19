@@ -44,9 +44,14 @@ type CreatePaymentResult struct {
 	OnlinePayAmount  money.Amount
 }
 
-func hasProviderResult(payment *paymentdomain.Payment) bool {
+func hasProviderResult(payment *paymentdomain.Payment, channel *paymentdomain.PaymentChannel) bool {
 	if payment == nil {
 		return false
+	}
+	if paymentdomain.IsCollectChannel(payment.ProviderType, payment.ChannelType) || paymentdomain.IsCollectChannel(channel.ProviderType, channel.ChannelType) {
+		if payment.ProviderType != channel.ProviderType || payment.ChannelType != channel.ChannelType {
+			return false
+		}
 	}
 	return strings.TrimSpace(payment.PayURL) != "" || strings.TrimSpace(payment.QRCode) != ""
 }
@@ -124,6 +129,10 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 				channel = resolvedChannel
 				feeRate = resolvedFeeRate
 			}
+			if channel.ProviderType == constants.PaymentProviderEpay && channel.ChannelType == constants.PaymentChannelTypeSpUsdsp &&
+				(input.UseBalance || lockedOrder.WalletPaidAmount.Decimal.IsPositive()) {
+				return ErrPaymentInvalid
+			}
 			if err := validateOrderChannelEligibility(*channel, &lockedOrder); err != nil {
 				return err
 			}
@@ -141,7 +150,7 @@ func (s *PaymentService) CreatePayment(input CreatePaymentInput) (*CreatePayment
 			if err != nil {
 				return ErrPaymentCreateFailed
 			}
-			if existing != nil && hasProviderResult(existing) {
+			if hasProviderResult(existing, channel) {
 				legacyFeePayment := existing.FeeAmount.Decimal.IsPositive() &&
 					(existing.FeePolicy == "" || existing.FeePolicy == constants.PaymentFeePolicyLegacyCustomerSurcharge)
 				if !legacyFeePayment || feeConfig.ReuseLegacyOrderFeePayment {
