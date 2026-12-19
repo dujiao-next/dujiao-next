@@ -320,6 +320,9 @@ func (s *PaymentService) ValidateChannel(channel *paymentdomain.PaymentChannel) 
 	// official provider 的 interaction_mode 验证由各 adapter 的 ValidateConfig 负责。
 	if providerType != constants.PaymentProviderOfficial {
 		mode := strings.ToLower(strings.TrimSpace(channel.InteractionMode))
+		if providerType == constants.PaymentProviderEpay && channelType == constants.PaymentChannelTypeBscUsdt && mode != constants.PaymentInteractionRedirect {
+			return ErrPaymentChannelConfigInvalid
+		}
 		if mode != constants.PaymentInteractionQR && mode != constants.PaymentInteractionRedirect {
 			return ErrPaymentChannelConfigInvalid
 		}

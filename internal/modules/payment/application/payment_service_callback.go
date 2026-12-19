@@ -157,6 +157,11 @@ func validateCallbackPaymentFacts(payment *paymentdomain.Payment, businessOrderN
 	if input.ChannelID != 0 && input.ChannelID != payment.ChannelID {
 		return ErrPaymentInvalid
 	}
+	if payment.ProviderType == constants.PaymentProviderEpay && payment.ChannelType == constants.PaymentChannelTypeBscUsdt {
+		if input.ProviderRef == "" || input.ProviderRef != payment.ProviderRef || input.OrderNo == "" || input.OrderNo != payment.GatewayOrderNo {
+			return ErrPaymentInvalid
+		}
+	}
 	if !matchesBusinessOrderNo(input.OrderNo, businessOrderNo, payment) {
 		return ErrPaymentInvalid
 	}

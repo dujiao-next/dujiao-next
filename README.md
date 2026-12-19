@@ -278,6 +278,30 @@ the process — including indirectly, by calling a service that queries on its o
 settings you need *before* opening the transaction, and keep outbound HTTP calls (payment
 gateways and the like) outside it.
 
+## Optional Stapleport Collect channel
+
+For a single USD storefront, **EPay → BSC USDT** quotes 1 USD at 1 USDT on BNB Smart Chain
+mainnet (chain 56). For example, a final payment amount of USD 12.50 requests 12.50 USDT.
+Name the channel accordingly. This fixed quote has no price feed or currency conversion.
+
+1. Deploy a dedicated [Stapleport Collect EPay 0.1.0 gateway](https://collect.stapleport.com/downloads/stapleport-collect-epay-0.1.0.zip)
+   using the included Node 24 instructions. Set `EPAY_NETWORK=bsc`, a public settlement address
+   (`EPAY_TREASURY`), a persistent SQLite path (`EPAY_DB`), a numeric `EPAY_PID` and a unique
+   random `EPAY_KEY` (32 random bytes encoded as hex). Keep wallet keys out of both services.
+2. Set `EPAY_NOTIFY_URL=https://shop.example.com/api/v1/payments/callback` using your shop domain.
+   Allow signed GET notifications over public IPv4 without redirects. Set `EPAY_RETURN_URL` to a
+   separate, display-only HTTPS page, e.g. `https://shop.example.com/receipt`. Both URLs must be
+   fixed, with no query or fragment. Strip the return query before loading store assets and
+   suppress URL and request body logging. The browser return never authorizes fulfillment.
+3. In the admin panel add a new EPay channel, choose **BSC USDT** (V1, redirect), and enter the
+   exact `EPAY_ORIGIN` (e.g. `https://gateway.example.com`, no trailing slash), merchant ID,
+   key and both URLs from the gateway. Use the main site only. Tenant return overrides and
+   per-order return parameters are unsupported.
+
+The store verifies each notification and queries the gateway before marking a payment successful.
+Testnet payments cannot fulfill orders. Payment confirmation and treasury settlement are separate.
+Run `go test ./internal/modules/payment/application -run '^TestCollectPayment$'` for an offline check.
+
 ## Online Documentation
 
 - https://dujiao-next.com

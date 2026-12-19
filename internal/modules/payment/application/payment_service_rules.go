@@ -207,6 +207,9 @@ func validatePaymentCurrencyForChannel(currency string, channel *paymentdomain.P
 	if shouldUseCNYPaymentCurrency(channel) && normalized != constants.SiteCurrencyDefault {
 		return ErrPaymentCurrencyMismatch
 	}
+	if channel != nil && channel.ProviderType == constants.PaymentProviderEpay && channel.ChannelType == constants.PaymentChannelTypeBscUsdt && normalized != "USD" {
+		return ErrPaymentCurrencyMismatch
+	}
 	return nil
 }
 

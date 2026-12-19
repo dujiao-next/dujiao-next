@@ -77,6 +77,7 @@ const (
 	PaymentChannelTypeQqpay     = "qqpay"
 	PaymentChannelTypeUsdt      = "usdt"
 	PaymentChannelTypeUsdtTrc20 = "usdt-trc20"
+	PaymentChannelTypeBscUsdt   = "bsc-usdt"
 	PaymentChannelTypeUsdcTrc20 = "usdc-trc20"
 	PaymentChannelTypeTrx       = "trx"
 	PaymentChannelTypeBalance   = "balance"
