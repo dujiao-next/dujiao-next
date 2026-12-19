@@ -89,7 +89,7 @@ func (s *WriteService) Create(input CreateProductInput) (*productdomain.Product,
 			return nil, productcontract.ErrProductSKUInvalid
 		}
 		var normalizeErr error
-		normalizedSKUs, priceAmount, manualStockTotal, normalizeErr = s.normalizeProductSKUInputs(input.SKUs, fulfillmentType, nil)
+		normalizedSKUs, priceAmount, manualStockTotal, normalizeErr = s.normalizeProductSKUInputs(input.SKUs, fulfillmentType, nil, false)
 		if normalizeErr != nil {
 			return nil, normalizeErr
 		}
@@ -143,7 +143,7 @@ func (s *WriteService) Create(input CreateProductInput) (*productdomain.Product,
 			return err
 		}
 		if len(normalizedSKUs) > 0 {
-			if err := s.applyProductSKUsWithStockGuard(skuRepo, cardSecretRepo, product.ID, fulfillmentType, normalizedSKUs); err != nil {
+			if err := s.applyProductSKUsWithStockGuard(skuRepo, cardSecretRepo, product.ID, fulfillmentType, normalizedSKUs, false); err != nil {
 				return err
 			}
 		} else if err := s.syncSingleProductSKU(skuRepo, cardSecretRepo, product.ID, fulfillmentType, priceAmount, costPriceAmount, &manualStockTotal); err != nil {

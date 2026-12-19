@@ -137,7 +137,7 @@ func (s *WriteService) Update(id string, input CreateProductInput) (*productdoma
 			existingSKUMap[sku.ID] = sku
 		}
 		var normalizeErr error
-		normalizedSKUs, priceAmount, manualStockTotal, normalizeErr = s.normalizeProductSKUInputs(input.SKUs, fulfillmentType, existingSKUMap)
+		normalizedSKUs, priceAmount, manualStockTotal, normalizeErr = s.normalizeProductSKUInputs(input.SKUs, fulfillmentType, existingSKUMap, product.IsMapped)
 		if normalizeErr != nil {
 			return nil, normalizeErr
 		}
@@ -146,7 +146,8 @@ func (s *WriteService) Update(id string, input CreateProductInput) (*productdoma
 	product.PriceAmount = money.FromDecimal(priceAmount)
 	if len(normalizedSKUs) > 0 {
 		product.CostPriceAmount = money.FromDecimal(minActiveCostPrice(normalizedSKUs))
-	} else {
+	} else if !product.IsMapped {
+		// 对接商品成本价由上游同步维护，编辑表单提交的历史成本价不得覆盖。
 		product.CostPriceAmount = money.FromDecimal(input.CostPriceAmount.Round(2))
 	}
 	product.ManualStockTotal = manualStockTotal
@@ -161,7 +162,7 @@ func (s *WriteService) Update(id string, input CreateProductInput) (*productdoma
 		skuRepo := repositories.SKUs
 		cardSecretRepo := repositories.CardSecrets
 		if len(normalizedSKUs) > 0 {
-			if err := s.applyProductSKUsWithStockGuard(skuRepo, cardSecretRepo, product.ID, fulfillmentType, normalizedSKUs); err != nil {
+			if err := s.applyProductSKUsWithStockGuard(skuRepo, cardSecretRepo, product.ID, fulfillmentType, normalizedSKUs, product.IsMapped); err != nil {
 				return err
 			}
 		} else if err := s.syncSingleProductSKU(skuRepo, cardSecretRepo, product.ID, fulfillmentType, priceAmount, product.CostPriceAmount.Decimal, singleSKUStock); err != nil {
