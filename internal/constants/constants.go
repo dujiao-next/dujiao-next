@@ -78,6 +78,7 @@ const (
 	PaymentChannelTypeUsdt      = "usdt"
 	PaymentChannelTypeUsdtTrc20 = "usdt-trc20"
 	PaymentChannelTypeBscUsdt   = "bsc-usdt"
+	PaymentChannelTypeSpUsdsp   = "sp-usdsp"
 	PaymentChannelTypeUsdcTrc20 = "usdc-trc20"
 	PaymentChannelTypeTrx       = "trx"
 	PaymentChannelTypeBalance   = "balance"

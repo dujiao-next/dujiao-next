@@ -12,47 +12,70 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-type collectAdapter struct{}
+type collectAdapter struct{ channelType string }
 
-func NewCollectAdapter() paymentcontract.GatewayProvider { return &collectAdapter{} }
-
-func (*collectAdapter) Type() string {
-	return constants.PaymentProviderEpay + ":" + constants.PaymentChannelTypeBscUsdt
+func NewCollectAdapter() paymentcontract.GatewayProvider {
+	return &collectAdapter{channelType: constants.PaymentChannelTypeBscUsdt}
 }
 
-func (*collectAdapter) ValidateConfig(raw jsonmap.JSON, channelType string) error {
-	if channelType != constants.PaymentChannelTypeBscUsdt {
+func NewCollectTestAdapter() paymentcontract.GatewayProvider {
+	return &collectAdapter{channelType: constants.PaymentChannelTypeSpUsdsp}
+}
+
+func (a *collectAdapter) Type() string {
+	return constants.PaymentProviderEpay + ":" + a.channelType
+}
+
+func (a *collectAdapter) ValidateConfig(raw jsonmap.JSON, channelType string) error {
+	if channelType != a.channelType {
 		return paymentcontract.ErrGatewayUnsupportedChannel
 	}
 	_, err := epay.ParseCollectConfig(raw)
 	return mapEpayError(err)
 }
 
-func (*collectAdapter) CreatePayment(ctx context.Context, raw jsonmap.JSON, input paymentcontract.GatewayCreateInput) (*paymentcontract.GatewayCreateResult, error) {
+func (a *collectAdapter) CreatePayment(ctx context.Context, raw jsonmap.JSON, input paymentcontract.GatewayCreateInput) (*paymentcontract.GatewayCreateResult, error) {
 	cfg, err := epay.ParseCollectConfig(raw)
 	if err != nil {
 		return nil, mapEpayError(err)
 	}
-	if input.ChannelType != constants.PaymentChannelTypeBscUsdt || input.Currency != "USD" ||
+	if input.ChannelType != a.channelType || (input.Currency != "USD" && input.Currency != "EUR") ||
 		input.Extra["interaction_mode"] != constants.PaymentInteractionRedirect ||
 		!input.Amount.Decimal.IsPositive() || !input.Amount.Decimal.Equal(input.Amount.Decimal.Round(2)) ||
 		(input.NotifyURL != "" && input.NotifyURL != cfg.NotifyURL) || (input.ReturnURL != "" && input.ReturnURL != cfg.ReturnURL) {
 		return nil, paymentcontract.ErrGatewayConfigInvalid
 	}
+	amount := input.Amount.String()
+	payload := jsonmap.JSON{"network": "bsc", "asset": "USDT"}
+	if a.channelType == constants.PaymentChannelTypeSpUsdsp {
+		payload["network"], payload["asset"] = "sp-testnet", "USDSP"
+	}
+	if input.Currency == "EUR" {
+		rate, day, err := epay.CollectEURRate(ctx, cfg)
+		if err != nil {
+			return nil, mapEpayError(err)
+		}
+		payload["exchange_rate"], payload["exchange_rate_date"] = rate.String(), day
+		payload["original_amount"], payload["original_currency"] = amount, input.Currency
+		amount = input.Amount.Decimal.Mul(rate).RoundCeil(2).StringFixed(2)
+	}
 	result, err := epay.CreateCollect(ctx, cfg, epay.CreateInput{
-		OrderNo: input.OrderNo, Amount: input.Amount.String(), ClientIP: input.ClientIP,
+		OrderNo: input.OrderNo, Amount: amount, ClientIP: input.ClientIP, ChannelType: a.channelType,
 	})
 	if err != nil {
 		return nil, mapEpayError(err)
 	}
 	return &paymentcontract.GatewayCreateResult{
 		ProviderRef: result.TradeNo, RedirectURL: result.PayURL,
-		AmountSent: input.Amount.String(), CurrencySent: "USD",
-		Payload: jsonmap.JSON{"network": "bsc", "asset": "USDT"},
+		AmountSent: amount, CurrencySent: "USD",
+		Payload: payload,
 	}, nil
 }
 
-func (*collectAdapter) VerifyCallback(raw jsonmap.JSON, form map[string][]string, _ []byte) (*paymentcontract.GatewayCallbackResult, error) {
+func (a *collectAdapter) VerifyCallback(raw jsonmap.JSON, form map[string][]string, _ []byte) (*paymentcontract.GatewayCallbackResult, error) {
+	if a.channelType != constants.PaymentChannelTypeBscUsdt {
+		return nil, mapEpayError(epay.ErrSignatureInvalid)
+	}
 	cfg, err := epay.ParseCollectConfig(raw)
 	if err != nil {
 		return nil, mapEpayError(err)

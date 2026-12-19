@@ -39,7 +39,8 @@ type PaymentCallbackInput struct {
 	// manualConfirm 只能由后台"人工确认支付"入口设置，表示管理员已在支付渠道侧核实到账。
 	// 它允许把仍未支付（待支付或已被超时取消）的订单恢复为已支付并继续履约，
 	// 同时保留金额/币种校验，且欠付时直接拒绝而不是悄悄转入余额。
-	manualConfirm bool
+	manualConfirm   bool
+	verifiedCollect bool
 
 	// payerIPMismatch 表示异步成功回调主动查单后检测到支付 IP 与下单 IP 不一致（或任一侧缺失）。
 	// 仅由 HandleSyncCallback 设置，用于记账已收款但阻断履约并标记风控异常。
@@ -157,8 +158,10 @@ func validateCallbackPaymentFacts(payment *paymentdomain.Payment, businessOrderN
 	if input.ChannelID != 0 && input.ChannelID != payment.ChannelID {
 		return ErrPaymentInvalid
 	}
-	if payment.ProviderType == constants.PaymentProviderEpay && payment.ChannelType == constants.PaymentChannelTypeBscUsdt {
-		if input.ProviderRef == "" || input.ProviderRef != payment.ProviderRef || input.OrderNo == "" || input.OrderNo != payment.GatewayOrderNo {
+	if paymentdomain.IsCollectChannel(payment.ProviderType, payment.ChannelType) {
+		if !input.verifiedCollect || payment.ChannelType != constants.PaymentChannelTypeBscUsdt ||
+			payment.ProviderPayload["network"] != "bsc" || payment.ProviderPayload["asset"] != "USDT" ||
+			input.ProviderRef == "" || input.ProviderRef != payment.ProviderRef || input.OrderNo == "" || input.OrderNo != payment.GatewayOrderNo {
 			return ErrPaymentInvalid
 		}
 	}

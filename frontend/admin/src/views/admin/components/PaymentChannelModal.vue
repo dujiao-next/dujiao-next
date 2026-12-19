@@ -199,6 +199,7 @@ const commonChannelOptions = [
 const epayChannelOptions = [
   ...commonChannelOptions,
   { value: 'bsc-usdt', label: 'admin.paymentChannels.channelTypes.bscUsdt' },
+  { value: 'sp-usdsp', label: 'admin.paymentChannels.channelTypes.spUsdsp' },
 ]
 
 const officialChannelOptions = [
@@ -262,7 +263,7 @@ const formChannelOptions = computed(() => {
   return channelOptions
 })
 
-const isCollect = computed(() => form.provider_type === 'epay' && form.channel_type === 'bsc-usdt')
+const isCollect = computed(() => form.provider_type === 'epay' && ['bsc-usdt', 'sp-usdsp'].includes(form.channel_type))
 
 const interactionModeOptions = computed(() => {
   if (isCollect.value) {
@@ -1308,7 +1309,7 @@ const closeModal = () => {
           <div v-if="form.provider_type !== 'tokenpay' && form.provider_type !== 'bepusdt' && form.provider_type !== 'epusdt' && form.provider_type !== 'dujiaopay'" class="min-w-0">
             <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.channelType') }}</label>
             <Select v-model="form.channel_type">
-              <SelectTrigger class="h-9 w-full">
+              <SelectTrigger :class="isCollect ? 'h-auto min-h-9 w-full [&>span]:whitespace-normal [&>span]:text-balance' : 'h-9 w-full'">
                 <SelectValue :placeholder="t('admin.paymentChannels.channelTypes.wechat')" />
               </SelectTrigger>
               <SelectContent>

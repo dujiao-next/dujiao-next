@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dujiao-next/internal/constants"
 )
 
 var (
@@ -69,22 +71,33 @@ func postCollect(ctx context.Context, cfg *Config, path string, params map[strin
 		return nil, ErrConfigInvalid
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, ErrRequestFailed
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, ErrRequestFailed
-	}
-	const limit = 16384
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+
 	var result collectResponse
-	if err != nil || len(body) > limit || json.Unmarshal(body, &result) != nil || result.Code != 1 {
+	if err := doCollectRequest(req, &result); err != nil {
+		return nil, err
+	}
+	if result.Code != 1 {
 		return nil, ErrResponseInvalid
 	}
 	return &result, nil
+}
+
+func doCollectRequest(req *http.Request, result any) error {
+	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ErrRequestFailed
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ErrRequestFailed
+	}
+	const limit = 16384
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(body) > limit || json.Unmarshal(body, result) != nil {
+		return ErrResponseInvalid
+	}
+	return nil
 }
 
 func CreateCollect(ctx context.Context, cfg *Config, input CreateInput) (*CreateResult, error) {
@@ -92,8 +105,17 @@ func CreateCollect(ctx context.Context, cfg *Config, input CreateInput) (*Create
 		input.Amount == "0.00" || net.ParseIP(input.ClientIP) == nil {
 		return nil, ErrConfigInvalid
 	}
+	var token string
+	switch input.ChannelType {
+	case constants.PaymentChannelTypeSpUsdsp:
+		token = "usdsp"
+	case constants.PaymentChannelTypeBscUsdt:
+		token = "usdt"
+	default:
+		return nil, ErrConfigInvalid
+	}
 	r, err := postCollect(ctx, cfg, "/mapi.php", map[string]string{
-		"type": "usdt", "money": input.Amount, "clientip": input.ClientIP,
+		"type": token, "money": input.Amount, "clientip": input.ClientIP,
 		"name": input.OrderNo, "out_trade_no": input.OrderNo, "param": "USD",
 		"notify_url": cfg.NotifyURL, "return_url": cfg.ReturnURL,
 	})

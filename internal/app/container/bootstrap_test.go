@@ -20,6 +20,7 @@ func TestNewPaymentProviderRegistryRegistersEveryAdapter(t *testing.T) {
 		{name: "alipay", providerType: constants.PaymentProviderOfficial, channelType: constants.PaymentChannelTypeAlipay, wantType: "official:alipay"},
 		{name: "epay", providerType: constants.PaymentProviderEpay, channelType: "fallback-channel", wantType: "epay:"},
 		{name: "collect", providerType: constants.PaymentProviderEpay, channelType: constants.PaymentChannelTypeBscUsdt, wantType: "epay:bsc-usdt"},
+		{name: "collect test", providerType: constants.PaymentProviderEpay, channelType: constants.PaymentChannelTypeSpUsdsp, wantType: "epay:sp-usdsp"},
 		{name: "epusdt", providerType: constants.PaymentProviderEpusdt, channelType: "fallback-channel", wantType: "epusdt:"},
 		{name: "bepusdt", providerType: constants.PaymentProviderBepusdt, channelType: "fallback-channel", wantType: "bepusdt:"},
 		{name: "dujiaopay", providerType: constants.PaymentProviderDujiaoPay, channelType: "fallback-channel", wantType: "dujiaopay:"},
