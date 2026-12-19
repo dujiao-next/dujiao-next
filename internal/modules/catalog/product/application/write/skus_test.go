@@ -402,3 +402,60 @@ func TestSyncSingleProductSKUSingleModeClearsSurvivingAffiliateRate(t *testing.T
 }
 
 func stockPtr(value int) *int { return &value }
+
+// 后台编辑对接商品时，表单提交的历史成本价不能覆盖上游同步的最新成本价。
+func TestUpdateMappedProductPreservesSyncedCostPrice(t *testing.T) {
+	repo := &formProductRepo{product: productdomain.Product{
+		ID:               101,
+		Slug:             "mapped",
+		IsMapped:         true,
+		FulfillmentType:  constants.FulfillmentTypeUpstream,
+		PurchaseType:     constants.ProductPurchaseMember,
+		StockDisplayMode: constants.ProductStockDisplayStatus,
+		PriceAmount:      money.FromDecimal(decimal.NewFromInt(80)),
+		CostPriceAmount:  money.FromDecimal(decimal.NewFromInt(50)),
+	}}
+	skus := &memorySKURepository{}
+	existing := productdomain.ProductSKU{
+		ProductID:       101,
+		SKUCode:         "A",
+		PriceAmount:     money.FromDecimal(decimal.NewFromInt(80)),
+		CostPriceAmount: money.FromDecimal(decimal.NewFromInt(50)),
+		IsActive:        true,
+	}
+	if err := skus.Create(&existing); err != nil {
+		t.Fatalf("create sku failed: %v", err)
+	}
+	service := NewWriteService(Options{Products: repo, SKUs: skus, Transactions: formUnitOfWork{
+		repos: TransactionRepositories{Products: repo, SKUs: skus},
+	}})
+	active := true
+	product, err := service.Update("101", CreateProductInput{
+		Slug:             "mapped",
+		PriceAmount:      decimal.NewFromInt(80),
+		CostPriceAmount:  decimal.NewFromInt(70), // 旧表单里的历史成本价
+		PurchaseType:     constants.ProductPurchaseMember,
+		FulfillmentType:  constants.FulfillmentTypeUpstream,
+		StockDisplayMode: constants.ProductStockDisplayStatus,
+		SKUs: []ProductSKUInput{{
+			ID:              existing.ID,
+			SKUCode:         "A",
+			PriceAmount:     decimal.NewFromInt(80),
+			CostPriceAmount: decimal.NewFromInt(70),
+			IsActive:        &active,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("update mapped product failed: %v", err)
+	}
+	if !product.CostPriceAmount.Equal(decimal.NewFromInt(50)) {
+		t.Fatalf("product cost price = %s, want preserved 50", product.CostPriceAmount.String())
+	}
+	rows, err := skus.ListByProduct(101, false)
+	if err != nil {
+		t.Fatalf("list sku failed: %v", err)
+	}
+	if len(rows) != 1 || !rows[0].CostPriceAmount.Equal(decimal.NewFromInt(50)) {
+		t.Fatalf("sku cost price must stay 50, got %+v", rows)
+	}
+}
