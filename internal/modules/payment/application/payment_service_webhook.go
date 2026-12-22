@@ -82,6 +82,7 @@ func (s *PaymentService) HandleSyncCallback(
 		PaidAt:          result.PaidAt,
 		Payload:         payload,
 		payerIPMismatch: ipMismatch,
+		verifiedCollect: channel.ProviderType == constants.PaymentProviderEpay && channel.ChannelType == constants.PaymentChannelTypeBscUsdt,
 	}
 	return s.HandleCallback(callbackInput)
 }

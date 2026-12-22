@@ -3,14 +3,17 @@ package application
 import (
 	"crypto/md5"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dujiao-next/internal/constants"
 	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
@@ -801,4 +804,326 @@ func TestHandleSyncCallbackEpayPayerIPCheck(t *testing.T) {
 			t.Fatalf("expected 1 outbound query call, got %d", queryCalls.Load())
 		}
 	})
+}
+
+type collectTransport func(*http.Request) (*http.Response, error)
+
+func (f collectTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestCollectPayment(t *testing.T) {
+	const key = "00000000000000000000000000000000"
+	const origin = "https://gateway.example.com"
+	const notify = "https://shop.example.com/api/v1/payments/callback"
+	const back = "https://shop.example.com/return"
+	const trade = "11111111111111111111111111111111"
+	const checkout = origin + "/pay/22222222222222222222222222222222"
+	svc, db := setupPaymentServiceWalletTest(t)
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	channel := &paymentdomain.PaymentChannel{
+		Name: "Collect", ProviderType: constants.PaymentProviderEpay,
+		ChannelType: constants.PaymentChannelTypeBscUsdt, InteractionMode: constants.PaymentInteractionRedirect, IsActive: true,
+		ConfigJSON: jsonmap.JSON{"epay_version": "v1", "merchant_id": "1001", "merchant_key": key,
+			"gateway_url": origin, "notify_url": notify, "return_url": back},
+	}
+	for field, value := range map[string]string{
+		"epay_version": "v2", "gateway_url": "http://gateway.example.com",
+		"notify_url": notify + "?x=1", "return_url": notify,
+		"target_currency": "EUR", "exchange_rate": "2",
+	} {
+		before, ok := channel.ConfigJSON[field]
+		channel.ConfigJSON[field] = value
+		if svc.ValidateChannel(channel) == nil {
+			t.Fatalf("accepted invalid %s", field)
+		}
+		if ok {
+			channel.ConfigJSON[field] = before
+		} else {
+			delete(channel.ConfigJSON, field)
+		}
+	}
+	channel.InteractionMode = constants.PaymentInteractionQR
+	if svc.ValidateChannel(channel) == nil {
+		t.Fatal("accepted QR mode")
+	}
+	channel.InteractionMode = constants.PaymentInteractionRedirect
+	if err := svc.ValidateChannel(channel); err != nil {
+		t.Fatal(err)
+	}
+	if validatePaymentCurrencyForChannel("CNY", channel) == nil {
+		t.Fatal("accepted CNY")
+	}
+	amount := money.FromDecimal(decimal.RequireFromString("12.50"))
+	order := &orderdomain.Order{OrderNo: "ORD-COLLECT", Status: constants.OrderStatusPendingPayment, Currency: "USD", TotalAmount: amount}
+	if err := db.Create(channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(order).Error; err != nil {
+		t.Fatal(err)
+	}
+	var submitted string
+	query := map[string]any{"code": 1, "pid": 1001, "status": 1, "collect_status": "paid", "network": "bsc",
+		"type": "usdt", "currency": "USDT", "param": "USD", "trade_no": trade, "money": "12.50"}
+	var expectedOrder, expectedTrade string
+	queries := 0
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = collectTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodPost || req.URL.Scheme != "https" || req.URL.Host != "gateway.example.com" ||
+			req.URL.RawQuery != "" || req.ParseForm() != nil {
+			t.Fatal("unexpected request")
+		}
+		f := req.PostForm
+		params := map[string]string{}
+		for k := range f {
+			params[k] = f.Get(k)
+		}
+		if f.Get("pid") != "1001" || f.Get("sign_type") != "MD5" ||
+			f.Get("sign") != buildSignedEpayCallbackForm(params, key)["sign"][0] || f.Get("key") != "" {
+			t.Fatal("invalid request signature")
+		}
+		var data []byte
+		switch req.URL.Path {
+		case "/mapi.php":
+			submitted = f.Get("out_trade_no")
+			if f.Get("type") != "usdt" || f.Get("money") != "12.50" ||
+				f.Get("notify_url") != notify || f.Get("return_url") != back ||
+				f.Get("param") != "USD" || f.Get("name") != submitted || submitted == order.OrderNo {
+				t.Fatal("invalid checkout request")
+			}
+			data, _ = json.Marshal(map[string]any{"code": 1, "trade_no": trade, "payurl": checkout})
+		case "/api.php":
+			queries++
+			if f.Get("act") != "order" || f.Get("out_trade_no") != expectedOrder || f.Get("trade_no") != expectedTrade {
+				t.Fatal("invalid query")
+			}
+			data, _ = json.Marshal(query)
+		default:
+			t.Fatal("unknown endpoint")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data)))}, nil
+	})
+	result, err := svc.CreatePayment(CreatePaymentInput{
+		OrderID: order.ID, ChannelID: channel.ID, ClientIP: "203.0.113.10",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payment := result.Payment
+	if payment.GatewayOrderNo != submitted || payment.PayURL != checkout || payment.ProviderRef != trade || payment.GatewayOrderNo == "" {
+		t.Fatal("missing checkout reference")
+	}
+	query["out_trade_no"], query["name"] = payment.GatewayOrderNo, payment.GatewayOrderNo
+	callback := func() map[string][]string {
+		expectedOrder, expectedTrade = query["out_trade_no"].(string), query["trade_no"].(string)
+		return buildSignedEpayCallbackForm(map[string]string{
+			"pid": "1001", "out_trade_no": expectedOrder, "trade_no": expectedTrade,
+			"money": query["money"].(string), "trade_status": "TRADE_SUCCESS", "name": query["name"].(string),
+			"param": "USD", "type": "usdt",
+		}, key)
+	}
+	reject := func(form map[string][]string) {
+		t.Helper()
+		if _, err := svc.HandleSyncCallback(channel, form, nil); err == nil {
+			t.Fatal("accepted invalid payment")
+		}
+	}
+	form := callback()
+	form["money"][0] = "12.51"
+	reject(form)
+	form = callback()
+	form["pid"] = append(form["pid"], "1001")
+	reject(form)
+	if queries != 0 {
+		t.Fatal("queried before authenticating")
+	}
+	for field, value := range map[string]any{
+		"pid": 1002, "network": "sp-testnet", "currency": "USDC", "status": 0,
+		"collect_status": "test_paid", "money": "12.51", "param": "EUR", "type": "usdc",
+		"name": "other", "trade_no": "44444444444444444444444444444444", "out_trade_no": "other",
+	} {
+		form = callback()
+		before := query[field]
+		query[field] = value
+		reject(form)
+		query[field] = before
+	}
+	query["trade_no"] = "33333333333333333333333333333333"
+	reject(callback())
+	query["trade_no"] = trade
+	query["money"] = "12.51"
+	reject(callback())
+	query["money"] = "12.50"
+	query["out_trade_no"], query["name"] = order.OrderNo, order.OrderNo
+	reject(callback())
+	query["out_trade_no"], query["name"] = payment.GatewayOrderNo, payment.GatewayOrderNo
+	if err := db.First(order, order.ID).Error; err != nil || order.PaidAt != nil {
+		t.Fatal("order paid prematurely", err)
+	}
+	for i := 0; i < 2; i++ {
+		p, err := svc.HandleSyncCallback(channel, callback(), nil)
+		if err != nil || p.Status != constants.PaymentStatusSuccess {
+			t.Fatal("callback failed", err)
+		}
+		prev := order.PaidAt
+		if err := db.First(order, order.ID).Error; err != nil || order.Status != constants.OrderStatusPaid ||
+			order.PaidAt == nil || (prev != nil && !prev.Equal(*order.PaidAt)) {
+			t.Fatal("unexpected paid order", err)
+		}
+	}
+}
+
+func TestCollectEURIsolation(t *testing.T) {
+	const key = "00000000000000000000000000000000"
+	const origin = "https://gateway.example.com"
+	const testTrade = "11111111111111111111111111111111"
+	const liveTrade = "22222222222222222222222222222222"
+	svc, db := setupPaymentServiceWalletTest(t)
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	channel := &paymentdomain.PaymentChannel{
+		Name: "Stapleport Testnet (78756) USDSP", ProviderType: constants.PaymentProviderEpay, ChannelType: constants.PaymentChannelTypeSpUsdsp, InteractionMode: constants.PaymentInteractionRedirect, IsActive: true,
+		ConfigJSON: jsonmap.JSON{"epay_version": "v1", "merchant_id": "1001", "merchant_key": key, "gateway_url": origin,
+			"notify_url": "https://shop.example.com/api/v1/payments/callback", "return_url": "https://shop.example.com/receipt"},
+	}
+	order := &orderdomain.Order{OrderNo: "ORD-EUR", Currency: "EUR", Status: constants.OrderStatusPendingPayment, TotalAmount: money.FromDecimal(decimal.RequireFromString("0.99"))}
+	if svc.ValidateChannel(channel) != nil || db.Create(channel).Error != nil || db.Create(order).Error != nil {
+		t.Fatal("setup")
+	}
+	if validatePaymentCurrencyForChannel("CNY", channel) == nil {
+		t.Fatal("accepted CNY")
+	}
+	input := CreatePaymentInput{OrderID: order.ID, ChannelID: channel.ID, ClientIP: "203.0.113.10"}
+	input.UseBalance = true
+	if _, err := svc.CreatePayment(input); err == nil {
+		t.Fatal("accepted balance on testnet")
+	}
+	input.UseBalance = false
+	day := time.Now().UTC().AddDate(0, 0, -4).Format(time.DateOnly)
+	quotes, creates, queries := 0, 0, 0
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = collectTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Scheme+"://"+req.URL.Host != origin || req.URL.RawQuery != "" {
+			t.Fatal("gateway")
+		}
+		data := map[string]any{"code": 1}
+		if req.URL.Path == "/fx/eur" {
+			if req.Method != "GET" || req.Body != nil {
+				t.Fatal("quote request")
+			}
+			quotes++
+			data = map[string]any{"currency": "EUR", "date": day, "usd": "1.0710"}
+		} else {
+			if req.Method != "POST" || req.ParseForm() != nil {
+				t.Fatal("gateway request")
+			}
+			f := req.PostForm
+			params := map[string]string{}
+			for k := range f {
+				params[k] = f.Get(k)
+			}
+			if f.Get("sign") != buildSignedEpayCallbackForm(params, key)["sign"][0] {
+				t.Fatal("unsigned request")
+			}
+			switch req.URL.Path {
+			case "/mapi.php":
+				creates++
+				token, trade := "usdsp", testTrade
+				if creates == 2 {
+					token, trade = "usdt", liveTrade
+				}
+				if f.Get("money") != "1.07" || f.Get("type") != token || f.Get("param") != "USD" {
+					t.Fatal("wrong amount or asset")
+				}
+				data["trade_no"], data["payurl"] = trade, origin+"/pay/"+trade
+			case "/api.php":
+				queries++
+				name := f.Get("out_trade_no")
+				data = map[string]any{"code": 1, "pid": 1001, "status": 1, "collect_status": "paid", "network": "bsc", "type": "usdt", "currency": "USDT", "param": "USD", "trade_no": f.Get("trade_no"), "money": "1.07", "name": name, "out_trade_no": name}
+			default:
+				t.Fatal("unexpected request")
+			}
+		}
+		body, _ := json.Marshal(data)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+	})
+	create := func() *paymentdomain.Payment {
+		t.Helper()
+		result, err := svc.CreatePayment(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := result.Payment
+		if p.Currency != "USD" || p.Amount.String() != "1.07" || p.ProviderPayload["original_amount"] != "0.99" || p.ProviderPayload["original_currency"] != "EUR" || p.ProviderPayload["exchange_rate"] != "1.071" || p.ProviderPayload["exchange_rate_date"] != day {
+			t.Fatal("bad quote snapshot")
+		}
+		return p
+	}
+	callback := func(p *paymentdomain.Payment, token string) map[string][]string {
+		return buildSignedEpayCallbackForm(map[string]string{"pid": "1001", "out_trade_no": p.GatewayOrderNo, "trade_no": p.ProviderRef, "money": "1.07", "trade_status": "TRADE_SUCCESS", "name": p.GatewayOrderNo, "param": "USD", "type": token}, key)
+	}
+	test := create()
+	if test.ProviderPayload["network"] != "sp-testnet" || test.ProviderPayload["asset"] != "USDSP" || test.ProviderRef != testTrade || create().ID != test.ID || quotes != 1 || creates != 1 {
+		t.Fatal("testnet checkout or quote reuse")
+	}
+	for _, token := range []string{"usdt", "usdsp"} {
+		if _, err := svc.HandleSyncCallback(channel, callback(test, token), nil); err == nil {
+			t.Fatal("accepted testnet callback")
+		}
+	}
+	if _, err := svc.ManualConfirmPayment(ManualConfirmPaymentInput{PaymentID: test.ID, OrderID: order.ID, AdminID: 1}); err == nil || queries != 0 {
+		t.Fatal("manual confirmation or testnet query")
+	}
+	channel.ChannelType = constants.PaymentChannelTypeBscUsdt
+	if err := db.Save(channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.HandleSyncCallback(channel, callback(test, "usdt"), nil); err == nil || queries != 1 {
+		t.Fatal("test payment accepted after channel edit")
+	}
+	live := create()
+	if live.ID == test.ID || live.GatewayOrderNo == test.GatewayOrderNo || live.ProviderRef != liveTrade || live.ProviderPayload["network"] != "bsc" || live.ProviderPayload["asset"] != "USDT" || quotes != 2 || creates != 2 {
+		t.Fatal("reused test checkout")
+	}
+	if _, err := svc.HandleSyncCallback(channel, callback(test, "usdt"), nil); err == nil {
+		t.Fatal("test payment replay")
+	}
+	if err := db.First(order, order.ID).Error; err != nil || order.PaidAt != nil {
+		t.Fatal("premature fulfillment")
+	}
+	for range 2 {
+		p, err := svc.HandleSyncCallback(channel, callback(live, "usdt"), nil)
+		if err != nil || p.Status != constants.PaymentStatusSuccess || p.ProviderPayload["original_amount"] != "0.99" {
+			t.Fatal("live EUR callback", err)
+		}
+	}
+	if err := db.First(order, order.ID).Error; err != nil || order.PaidAt == nil || order.Currency != "EUR" || order.TotalAmount.String() != "0.99" || quotes != 2 {
+		t.Fatal("missing or repriced order")
+	}
+}
+
+func TestCollectWalletIsolation(t *testing.T) {
+	svc, db := setupPaymentServiceWalletTest(t)
+	payment, recharge := createWalletRechargeFixture(t, db, constants.PaymentStatusPending, constants.WalletRechargeStatusPending)
+	payment.ProviderType = constants.PaymentProviderEpay
+	payment.ChannelType = constants.PaymentChannelTypeSpUsdsp
+	payment.ProviderPayload = jsonmap.JSON{"network": "sp-testnet", "asset": "USDSP"}
+	payment.GatewayOrderNo = recharge.RechargeNo
+	payment.ProviderRef = "11111111111111111111111111111111"
+	if err := db.Save(payment).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := buildWalletRechargeCallbackInput(payment, recharge, constants.PaymentStatusSuccess, payment.ProviderRef)
+	if _, err := svc.HandleCallback(input); err == nil {
+		t.Fatal("unverified test credit")
+	}
+	if _, err := svc.ManualConfirmWalletRecharge(ManualConfirmWalletRechargeInput{RechargeID: recharge.ID, PaymentID: payment.ID, AdminID: 1}); err == nil {
+		t.Fatal("manual test credit")
+	}
+	if err := db.First(recharge, recharge.ID).Error; err != nil || recharge.PaidAt != nil || recharge.Status != constants.WalletRechargeStatusPending {
+		t.Fatal("test recharge changed")
+	}
 }
