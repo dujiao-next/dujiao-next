@@ -137,7 +137,7 @@ func (s *WriteService) Update(id string, input CreateProductInput) (*productdoma
 			existingSKUMap[sku.ID] = sku
 		}
 		var normalizeErr error
-		normalizedSKUs, priceAmount, manualStockTotal, normalizeErr = s.normalizeProductSKUInputs(input.SKUs, fulfillmentType, existingSKUMap)
+		normalizedSKUs, priceAmount, manualStockTotal, normalizeErr = s.normalizeProductSKUInputs(input.SKUs, fulfillmentType, existingSKUMap, product.IsMapped)
 		if normalizeErr != nil {
 			return nil, normalizeErr
 		}
@@ -146,7 +146,8 @@ func (s *WriteService) Update(id string, input CreateProductInput) (*productdoma
 	product.PriceAmount = money.FromDecimal(priceAmount)
 	if len(normalizedSKUs) > 0 {
 		product.CostPriceAmount = money.FromDecimal(minActiveCostPrice(normalizedSKUs))
-	} else {
+	} else if !product.IsMapped {
+		// 对接商品成本价由上游同步维护，编辑表单提交的历史成本价不得覆盖。
 		product.CostPriceAmount = money.FromDecimal(input.CostPriceAmount.Round(2))
 	}
 	product.ManualStockTotal = manualStockTotal
@@ -161,10 +162,10 @@ func (s *WriteService) Update(id string, input CreateProductInput) (*productdoma
 		skuRepo := repositories.SKUs
 		cardSecretRepo := repositories.CardSecrets
 		if len(normalizedSKUs) > 0 {
-			if err := s.applyProductSKUsWithStockGuard(skuRepo, cardSecretRepo, product.ID, fulfillmentType, normalizedSKUs); err != nil {
+			if err := s.applyProductSKUsWithStockGuard(skuRepo, cardSecretRepo, product.ID, fulfillmentType, normalizedSKUs, product.IsMapped); err != nil {
 				return err
 			}
-		} else if err := s.syncSingleProductSKU(skuRepo, cardSecretRepo, product.ID, fulfillmentType, priceAmount, product.CostPriceAmount.Decimal, singleSKUStock); err != nil {
+		} else if err := s.syncSingleProductSKU(skuRepo, cardSecretRepo, product.ID, fulfillmentType, priceAmount, product.CostPriceAmount.Decimal, singleSKUStock, product.IsMapped); err != nil {
 			return err
 		}
 		// SKU 落库之后才处理批发价：此时的规格集合才是最终形态。
@@ -175,6 +176,11 @@ func (s *WriteService) Update(id string, input CreateProductInput) (*productdoma
 			if err != nil {
 				return err
 			}
+		}
+		// 对接商品的成本价以上游同步落库后的 SKU 为准：按 sku_code 匹配或并发同步时，
+		// 表单提交的历史成本价不得写入商品表。
+		if product.IsMapped && len(skus) > 0 {
+			product.CostPriceAmount = money.FromDecimal(minActiveSKUCostPrice(skus).Round(2))
 		}
 		// 仅当请求显式携带批发价字段时才覆盖，省略字段（nil）保留原有配置，
 		// 避免不关心批发价的局部更新静默清空已配阶梯。

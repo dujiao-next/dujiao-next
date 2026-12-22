@@ -28,6 +28,7 @@ func (s *WriteService) syncSingleProductSKU(
 	priceAmount decimal.Decimal,
 	costPriceAmount decimal.Decimal,
 	manualStockTotal *int,
+	preserveCostPrice bool,
 ) error {
 	if skuRepo == nil || productID == 0 {
 		return nil
@@ -67,7 +68,9 @@ func (s *WriteService) syncSingleProductSKU(
 
 	target := skus[targetIndex]
 	target.PriceAmount = money.FromDecimal(priceAmount)
-	target.CostPriceAmount = money.FromDecimal(costPriceAmount)
+	if !preserveCostPrice {
+		target.CostPriceAmount = money.FromDecimal(costPriceAmount)
+	}
 	// nil 表示本次未修改库存：保留 SKU 上被下单预占后的实时值
 	if manualStockTotal != nil {
 		target.ManualStockTotal = *manualStockTotal
@@ -164,7 +167,10 @@ func validateProductAffiliateRate(rate *money.Amount) error {
 	return nil
 }
 
-func (s *WriteService) normalizeProductSKUInputs(inputs []ProductSKUInput, fulfillmentType string, existingSKUMap map[uint]productdomain.ProductSKU) ([]normalizedProductSKU, decimal.Decimal, int, error) {
+// normalizeProductSKUInputs 标准化 SKU 输入。
+// preserveCostPrice=true（对接商品）时，已有 SKU 的成本价沿用数据库中的值，
+// 忽略编辑表单提交的历史成本价，避免覆盖上游同步的最新成本。
+func (s *WriteService) normalizeProductSKUInputs(inputs []ProductSKUInput, fulfillmentType string, existingSKUMap map[uint]productdomain.ProductSKU, preserveCostPrice bool) ([]normalizedProductSKU, decimal.Decimal, int, error) {
 	if len(inputs) == 0 {
 		return nil, decimal.Zero, 0, productcontract.ErrProductSKUInvalid
 	}
@@ -202,6 +208,9 @@ func (s *WriteService) normalizeProductSKUInputs(inputs []ProductSKUInput, fulfi
 			if !hasExisting {
 				return nil, decimal.Zero, 0, productcontract.ErrProductSKUInvalid
 			}
+		}
+		if preserveCostPrice && hasExisting {
+			costPriceAmount = existing.CostPriceAmount.Decimal.Round(2)
 		}
 		keepManualStock := input.ManualStockTotal == nil && fulfillmentType == constants.FulfillmentTypeManual
 		manualTotal := 0
@@ -269,6 +278,23 @@ func (s *WriteService) normalizeProductSKUInputs(inputs []ProductSKUInput, fulfi
 	return normalized, minActivePrice, manualStockTotal, nil
 }
 
+// minActiveSKUCostPrice 从已落库的 SKU 列表中取最低活跃 SKU 的成本价。
+func minActiveSKUCostPrice(skus []productdomain.ProductSKU) decimal.Decimal {
+	first := true
+	min := decimal.Zero
+	for _, sku := range skus {
+		if !sku.IsActive {
+			continue
+		}
+		d := sku.CostPriceAmount.Decimal
+		if first || d.LessThan(min) {
+			min = d
+			first = false
+		}
+	}
+	return min
+}
+
 // minActiveCostPrice 从已标准化的 SKU 列表中取最低活跃 SKU 的成本价
 func minActiveCostPrice(skus []normalizedProductSKU) decimal.Decimal {
 	first := true
@@ -292,6 +318,7 @@ func (s *WriteService) applyProductSKUsWithStockGuard(
 	productID uint,
 	fulfillmentType string,
 	rows []normalizedProductSKU,
+	preserveCostPrice bool,
 ) error {
 	if skuRepo == nil || productID == 0 || len(rows) == 0 {
 		return productcontract.ErrProductSKUInvalid
@@ -320,7 +347,9 @@ func (s *WriteService) applyProductSKUsWithStockGuard(
 			existing.SKUCode = row.SKUCode
 			existing.SpecValuesJSON = row.SpecValuesJSON
 			existing.PriceAmount = row.PriceAmount
-			existing.CostPriceAmount = row.CostPriceAmount
+			if !preserveCostPrice {
+				existing.CostPriceAmount = row.CostPriceAmount
+			}
 			// 未携带返利比例时保留 SKU 现有值，避免旧页面提交时清空配置。
 			if row.AffiliateRatePercentSet {
 				existing.AffiliateRatePercent = row.AffiliateRatePercent
@@ -342,7 +371,9 @@ func (s *WriteService) applyProductSKUsWithStockGuard(
 		if existing, ok := existingByCode[codeKey]; ok {
 			existing.SpecValuesJSON = row.SpecValuesJSON
 			existing.PriceAmount = row.PriceAmount
-			existing.CostPriceAmount = row.CostPriceAmount
+			if !preserveCostPrice {
+				existing.CostPriceAmount = row.CostPriceAmount
+			}
 			if row.AffiliateRatePercentSet {
 				existing.AffiliateRatePercent = row.AffiliateRatePercent
 			}
