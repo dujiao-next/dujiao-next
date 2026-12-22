@@ -167,6 +167,7 @@ func TestEpayCallbackPayerIPMismatchReturnsSuccessAndAlerts(t *testing.T) {
 					ExceptionCode: constants.PaymentExceptionPayerIPMismatch,
 					ProviderPayload: jsonmap.JSON{
 						"payer_ip_check": jsonmap.JSON{
+							"checked":  true,
 							"order_ip": "203.0.113.10",
 							"payer_ip": "198.51.100.99",
 							"reason":   "支付 IP 与下单 IP 不一致，已拒绝完成订单",

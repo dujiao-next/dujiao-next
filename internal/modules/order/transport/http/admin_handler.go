@@ -353,9 +353,7 @@ func (h *AdminHandler) AdminGetOrder(c *gin.Context) {
 	}
 	paymentItems := make([]AdminOrderPaymentItem, 0, len(payments))
 	for _, payment := range payments {
-		if payment.PayerIPCheck == nil {
-			payment.PayerIPCheck = paymentdomain.ExtractPayerIPCheck(payment.ProviderPayload)
-		}
+		payment.PayerIPCheck = paymentdomain.ExtractPayerIPCheck(payment.ProviderPayload)
 		paymentItems = append(paymentItems, AdminOrderPaymentItem{
 			Payment:            payment,
 			ChannelName:        channelNameMap[payment.ChannelID],

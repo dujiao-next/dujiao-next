@@ -111,7 +111,6 @@ type GatewayPayerIPCheckResult struct {
 	PayerIP     string
 	ProviderRef string
 	Amount      money.Amount
-	Raw         jsonmap.JSON
 }
 
 // GatewayPayerIPChecker 是支持主动查单校验付款人 IP 与下单 IP 一致性的可选网关能力。

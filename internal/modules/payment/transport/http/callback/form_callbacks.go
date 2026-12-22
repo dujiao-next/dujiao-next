@@ -127,22 +127,15 @@ func (h *Handler) handleEpayCallback(c *gin.Context) bool {
 			"provider":     constants.PaymentProviderEpay,
 			"message":      "易支付下单 IP 与支付 IP 校验未通过，已拒绝完成订单",
 		}
-		var checkInfo map[string]interface{}
-		switch rawCheck := updated.ProviderPayload["payer_ip_check"].(type) {
-		case jsonmap.JSON:
-			checkInfo = rawCheck
-		case map[string]interface{}:
-			checkInfo = rawCheck
-		}
-		if checkInfo != nil {
-			if orderIP, ok := checkInfo["order_ip"].(string); ok && strings.TrimSpace(orderIP) != "" {
-				alertData["order_ip"] = strings.TrimSpace(orderIP)
+		if checkInfo := paymentdomain.ExtractPayerIPCheck(updated.ProviderPayload); checkInfo != nil {
+			if checkInfo.OrderIP != "" {
+				alertData["order_ip"] = checkInfo.OrderIP
 			}
-			if payerIP, ok := checkInfo["payer_ip"].(string); ok && strings.TrimSpace(payerIP) != "" {
-				alertData["payer_ip"] = strings.TrimSpace(payerIP)
+			if checkInfo.PayerIP != "" {
+				alertData["payer_ip"] = checkInfo.PayerIP
 			}
-			if reason, ok := checkInfo["reason"].(string); ok && strings.TrimSpace(reason) != "" {
-				alertData["reason"] = strings.TrimSpace(reason)
+			if checkInfo.Reason != "" {
+				alertData["reason"] = checkInfo.Reason
 			}
 		}
 		h.enqueuePaymentExceptionAlert(c, alertData)

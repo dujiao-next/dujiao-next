@@ -634,12 +634,11 @@ func TestHandleSyncCallbackEpayPayerIPCheck(t *testing.T) {
 		}
 	})
 
-	t.Run("query failure or unpaid returns error so epay retries", func(t *testing.T) {
+	t.Run("query failure or unpaid records payment and blocks fulfillment with query_failed", func(t *testing.T) {
 		for _, tc := range []struct {
-			name     string
-			status   int
-			body     string
-			wantPaid string
+			name   string
+			status int
+			body   string
 		}{
 			{name: "http 502", status: http.StatusBadGateway, body: ""},
 			{name: "not paid status 0", status: http.StatusOK, body: `{"code":1,"trade_no":"T1","out_trade_no":"ORD-RETRY-1","status":0,"clientip":"203.0.113.10"}`},
@@ -657,7 +656,9 @@ func TestHandleSyncCallbackEpayPayerIPCheck(t *testing.T) {
 				defer srv.Close()
 
 				ch := newChannel(srv.URL, true)
-				_ = db.Create(ch).Error
+				if err := db.Create(ch).Error; err != nil {
+					t.Fatal(err)
+				}
 				order := &orderdomain.Order{
 					OrderNo:     "ORD-RETRY-1",
 					Status:      constants.OrderStatusPendingPayment,
@@ -665,7 +666,9 @@ func TestHandleSyncCallbackEpayPayerIPCheck(t *testing.T) {
 					TotalAmount: money.FromDecimal(decimal.NewFromInt(12)),
 					ClientIP:    "203.0.113.10",
 				}
-				_ = db.Create(order).Error
+				if err := db.Create(order).Error; err != nil {
+					t.Fatal(err)
+				}
 				pay := &paymentdomain.Payment{
 					OrderID:         order.ID,
 					ChannelID:       ch.ID,
@@ -677,29 +680,52 @@ func TestHandleSyncCallbackEpayPayerIPCheck(t *testing.T) {
 					Status:          constants.PaymentStatusPending,
 					GatewayOrderNo:  order.OrderNo,
 				}
-				_ = db.Create(pay).Error
+				if err := db.Create(pay).Error; err != nil {
+					t.Fatal(err)
+				}
 
-				if _, err := svc.HandleSyncCallback(ch, buildSignedEpayCallbackForm(map[string]string{
+				updated, err := svc.HandleSyncCallback(ch, buildSignedEpayCallbackForm(map[string]string{
 					"pid":          merchantID,
 					"out_trade_no": order.OrderNo,
 					"trade_no":     "T1",
 					"money":        "12.00",
 					"trade_status": constants.EpayTradeStatusSuccess,
-				}, merchantKey), nil); err == nil {
-					t.Fatalf("expected error so epay retries")
+				}, merchantKey), nil)
+				if err != nil {
+					t.Fatalf("expected payment recorded with query_failed instead of dropping, got err: %v", err)
+				}
+				if updated.Status != constants.PaymentStatusSuccess || updated.ExceptionCode != constants.PaymentExceptionPayerIPMismatch {
+					t.Fatalf("unexpected payment state: status=%s exception=%s", updated.Status, updated.ExceptionCode)
+				}
+				rawCheck, _ := updated.ProviderPayload["payer_ip_check"].(jsonmap.JSON)
+				if rawCheck == nil {
+					if m, ok := updated.ProviderPayload["payer_ip_check"].(map[string]interface{}); ok {
+						rawCheck = jsonmap.JSON(m)
+					}
+				}
+				if rawCheck == nil || rawCheck["reason_code"] != payerIPCheckReasonQueryFailed || rawCheck["order_ip"] != "203.0.113.10" {
+					t.Fatalf("unexpected payer_ip_check: %#v", rawCheck)
 				}
 
-				var refreshedPay paymentdomain.Payment
-				_ = db.First(&refreshedPay, pay.ID).Error
-				if refreshedPay.Status != constants.PaymentStatusPending {
-					t.Fatalf("payment status should remain pending, got %s", refreshedPay.Status)
-				}
 				var refreshedOrder orderdomain.Order
 				if err := db.First(&refreshedOrder, order.ID).Error; err != nil {
 					t.Fatal(err)
 				}
-				if refreshedOrder.Status != constants.OrderStatusPendingPayment {
+				if refreshedOrder.Status != constants.OrderStatusPendingPayment || refreshedOrder.PaidAt != nil {
 					t.Fatalf("order status should remain pending_payment, got %s", refreshedOrder.Status)
+				}
+
+				confirmed, err := svc.ManualConfirmPayment(ManualConfirmPaymentInput{
+					OrderID:   order.ID,
+					PaymentID: pay.ID,
+					AdminID:   1,
+					Remark:    "上游不支持查单接口，人工确认放行",
+				})
+				if err != nil {
+					t.Fatalf("ManualConfirmPayment failed: %v", err)
+				}
+				if confirmed.ExceptionCode != "" {
+					t.Fatalf("expected ExceptionCode cleared, got %s", confirmed.ExceptionCode)
 				}
 			})
 		}

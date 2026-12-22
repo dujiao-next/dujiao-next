@@ -92,7 +92,7 @@ func TestQueryOrderV2SuccessAndNumericFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryOrder v2 failed: %v", err)
 	}
-	if res.Status != 1 || res.ClientIP != "203.0.113.88" || res.TradeNo != "202611300001" || res.OutTradeNo != "DJP-V2-QUERY-1" {
+	if res.Status != 1 || res.ClientIP != "203.0.113.88" || res.TradeNo != "202611300001" {
 		t.Fatalf("unexpected query result: %#v", res)
 	}
 

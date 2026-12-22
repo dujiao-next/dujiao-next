@@ -6,11 +6,13 @@ import { useBuyNowStore } from '../stores/buyNow'
 import { useAppStore } from '../stores/app'
 import { useUserAuthStore } from '../stores/userAuth'
 import { guestOrderAPI, userOrderAPI, walletAPI, type CaptchaPayload } from '../api'
+import { resolveCheckoutChannel } from '../utils/checkoutChannel'
 import { debounceAsync } from '../utils/debounce'
 import { type PageAlert } from '../utils/alerts'
 import { amountToCents, basisPointsToPercent, centsToAmount, parseInteger, rateToBasisPoints } from '../utils/money'
 import { buildSkuDisplayText, normalizeSkuId } from '../utils/sku'
 import { refreshCartStockSnapshots, cartItemPurchaseLimit as itemPurchaseLimit, cartItemPurchaseMin as itemPurchaseMin } from '../utils/cartStock'
+import { resolveAutoStockLimit } from '../utils/publicStock'
 import { getImageUrl } from '../utils/image'
 import { getAffiliateCode, getAffiliateVisitorKey } from '../utils/affiliate'
 import { saveGuestOrderAuth } from '../utils/guestOrderAuth'
@@ -78,6 +80,8 @@ export function useCheckout() {
 
   // Payment state
   const selectedChannelId = ref<number | null>(null)
+  // Once the buyer chooses, never silently substitute a different channel.
+  const manuallySelected = ref(false)
   const useBalance = ref(false)
   const walletLoading = ref(false)
   const walletBalance = ref('0')
@@ -207,6 +211,7 @@ export function useCheckout() {
 
   const handleSelectChannel = (channel?: any) => {
     if (!channel || isChannelDisabledForAmount(channel)) return
+    manuallySelected.value = true
     selectedChannelId.value = Number(channel.id) || null
   }
 
@@ -903,15 +908,21 @@ export function useCheckout() {
   )
 
   watch(
-    () => [paymentChannels.value, expectedOnlinePayCents.value, requiresOnlineChannel.value],
+    () => [
+      paymentChannels.value, expectedOnlinePayCents.value, requiresOnlineChannel.value,
+      walletOnlyPayment.value, appStore.config?.default_payment_channel_id,
+    ],
     () => {
-      if (!selectedChannelId.value) return
-      const selected = paymentChannels.value.find((item: any) => Number(item?.id) === Number(selectedChannelId.value))
-      if (!selected || isChannelDisabledForAmount(selected)) {
-        selectedChannelId.value = null
-      }
+      selectedChannelId.value = resolveCheckoutChannel({
+        channels: paymentChannels.value,
+        current: selectedChannelId.value,
+        manual: manuallySelected.value,
+        defaultId: appStore.config?.default_payment_channel_id,
+        online: requiresOnlineChannel.value && !walletOnlyPayment.value && expectedOnlinePayCents.value > 0,
+        disabled: isChannelDisabledForAmount,
+      })
     },
-    { deep: true }
+    { deep: true, immediate: true }
   )
 
   const loadWalletBalance = async () => {
@@ -1025,12 +1036,6 @@ export function useCheckout() {
     return originalCents !== null && payableCents !== null && originalCents > payableCents
   }
 
-  const normalizeStockNumber = (value: unknown) => {
-    const numberValue = Number(value)
-    if (!Number.isFinite(numberValue)) return 0
-    return Math.max(Math.floor(numberValue), 0)
-  }
-
   const normalizeManualStockTotal = (value: unknown) => {
     const numberValue = Number(value)
     if (!Number.isFinite(numberValue)) return 0
@@ -1065,7 +1070,7 @@ export function useCheckout() {
       return Math.max(upstreamStock, 0)
     }
     if (item.fulfillmentType === 'auto') {
-      return normalizeStockNumber(item.skuAutoStockAvailable)
+      return resolveAutoStockLimit(item.skuAutoStockAvailable)
     }
     const total = normalizeManualStockTotal(item.skuManualStockTotal)
     if (total === -1) return null

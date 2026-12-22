@@ -12,12 +12,14 @@ describe('status payment exception & IP check helpers', () => {
     expect(paymentExceptionLabel(fakeT, '')).toBe('-')
   })
 
-  it('extracts payer_ip_check safely from provider_payload', () => {
+  it('extracts payer_ip_check safely from redacted admin payment object', () => {
     expect(extractPaymentIPCheck(null)).toBeNull()
     expect(extractPaymentIPCheck({})).toBeNull()
     expect(extractPaymentIPCheck({ payer_ip_check: { checked: false } })).toBeNull()
 
     const info = extractPaymentIPCheck({
+      id: 99,
+      exception_code: 'payer_ip_mismatch_payment_succeeded',
       payer_ip_check: {
         checked: true,
         matched: false,
@@ -37,23 +39,6 @@ describe('status payment exception & IP check helpers', () => {
       payerIP: '198.51.100.99',
       checkedAt: '2026-11-30T05:00:00Z',
     })
-
-    // 脱敏后的后台 payment 响应：provider_payload 为空，仅顶层返回 payer_ip_check
-    const fromRedactedPayment = extractPaymentIPCheck({
-      id: 99,
-      exception_code: 'payer_ip_mismatch_payment_succeeded',
-      payer_ip_check: {
-        checked: true,
-        matched: false,
-        reason_code: 'ip_mismatch',
-        reason: '支付 IP 与下单 IP 不一致',
-        order_ip: '203.0.113.10',
-        payer_ip: '198.51.100.99',
-      },
-    })
-    expect(fromRedactedPayment?.orderIP).toBe('203.0.113.10')
-    expect(fromRedactedPayment?.payerIP).toBe('198.51.100.99')
-    expect(fromRedactedPayment?.reasonCode).toBe('ip_mismatch')
   })
 
   it('resolves IP check reason label from i18n or fallback reason text', () => {
@@ -61,13 +46,13 @@ describe('status payment exception & IP check helpers', () => {
       payer_ip_check: {
         checked: true,
         matched: false,
-        reason_code: 'payer_ip_missing',
+        reason_code: 'query_failed',
         reason: 'fallback text',
         order_ip: '203.0.113.10',
         payer_ip: '',
       },
     })
-    expect(paymentIPCheckReasonLabel(fakeT, info)).toBe('t:admin.payments.ipCheckReasons.payer_ip_missing')
+    expect(paymentIPCheckReasonLabel(fakeT, info)).toBe('t:admin.payments.ipCheckReasons.query_failed')
     expect(paymentIPCheckReasonLabel((k) => k, info)).toBe('fallback text')
     expect(
       paymentIPCheckReasonLabel(fakeT, {

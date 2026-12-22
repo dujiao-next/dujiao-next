@@ -462,9 +462,7 @@ func (h *AdminHandler) GetRechargeDetail(c *gin.Context) {
 	}
 	if payment != nil {
 		copy := *payment
-		if copy.PayerIPCheck == nil {
-			copy.PayerIPCheck = paymentdomain.ExtractPayerIPCheck(copy.ProviderPayload)
-		}
+		copy.PayerIPCheck = paymentdomain.ExtractPayerIPCheck(copy.ProviderPayload)
 		copy.ProviderPayload = nil
 		copy.PayURL = ""
 		copy.QRCode = ""

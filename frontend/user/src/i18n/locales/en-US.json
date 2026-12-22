@@ -958,6 +958,8 @@
       },
       "withdrawTable": {
         "amount": "Amount",
+        "fee": "Fee",
+        "actual": "Paid",
         "channel": "Channel",
         "status": "Status",
         "createdAt": "Created At",

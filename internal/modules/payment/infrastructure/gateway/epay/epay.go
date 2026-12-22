@@ -83,13 +83,10 @@ type QueryInput struct {
 
 // QueryResult 易支付订单查询结果
 type QueryResult struct {
-	TradeNo    string
-	OutTradeNo string
-	Status     int
-	Money      string
-	ClientIP   string
-	Buyer      string
-	Raw        map[string]interface{}
+	TradeNo  string
+	Status   int
+	Money    string
+	ClientIP string
 }
 
 // CreateInput 易支付下单输入
@@ -554,13 +551,10 @@ func queryV2(ctx context.Context, cfg *Config, input QueryInput) (*QueryResult, 
 		return nil, ErrResponseInvalid
 	}
 	return &QueryResult{
-		TradeNo:    strings.TrimSpace(parseJSONString(raw["trade_no"])),
-		OutTradeNo: strings.TrimSpace(parseJSONString(raw["out_trade_no"])),
-		Status:     status,
-		Money:      strings.TrimSpace(parseJSONString(raw["money"])),
-		ClientIP:   strings.TrimSpace(parseJSONString(raw["clientip"])),
-		Buyer:      strings.TrimSpace(parseJSONString(raw["buyer"])),
-		Raw:        raw,
+		TradeNo:  strings.TrimSpace(parseJSONString(raw["trade_no"])),
+		Status:   status,
+		Money:    strings.TrimSpace(parseJSONString(raw["money"])),
+		ClientIP: strings.TrimSpace(parseJSONString(raw["clientip"])),
 	}, nil
 }
 
@@ -615,13 +609,10 @@ func queryV1(ctx context.Context, cfg *Config, input QueryInput) (*QueryResult, 
 		clientIP = strings.TrimSpace(parseJSONString(raw["ip"]))
 	}
 	return &QueryResult{
-		TradeNo:    strings.TrimSpace(parseJSONString(raw["trade_no"])),
-		OutTradeNo: strings.TrimSpace(parseJSONString(raw["out_trade_no"])),
-		Status:     status,
-		Money:      strings.TrimSpace(parseJSONString(raw["money"])),
-		ClientIP:   clientIP,
-		Buyer:      strings.TrimSpace(parseJSONString(raw["buyer"])),
-		Raw:        raw,
+		TradeNo:  strings.TrimSpace(parseJSONString(raw["trade_no"])),
+		Status:   status,
+		Money:    strings.TrimSpace(parseJSONString(raw["money"])),
+		ClientIP: clientIP,
 	}, nil
 }
 

@@ -38,6 +38,7 @@ export function renderReleaseNotes(raw: string): string {
     ...RELEASE_NOTES_SANITIZE_CONFIG,
     RETURN_DOM_FRAGMENT: true,
   })
+  if (!fragment) return ''
   fragment.querySelectorAll('a[href]').forEach((anchor) => {
     anchor.setAttribute('target', '_blank')
     anchor.setAttribute('rel', 'noopener noreferrer')

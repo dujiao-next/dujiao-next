@@ -905,6 +905,8 @@
       },
       "withdrawTable": {
         "amount": "金额",
+        "fee": "手续费",
+        "actual": "实付",
         "channel": "渠道",
         "status": "状态",
         "createdAt": "申请时间",

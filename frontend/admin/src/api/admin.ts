@@ -467,6 +467,8 @@ export const adminAPI = {
   exportPayments: (params?: Record<string, unknown>) => api.get('/admin/payments/export', { params, blob: true }),
   createPaymentChannel: (data: Partial<AdminPaymentChannel>) => api.post('/admin/payment-channels', data),
   getPaymentChannels: (params?: Record<string, unknown>) => api.get('/admin/payment-channels', { params }),
+  getCheckoutDefault: () => api.get('/admin/payment-channels/checkout-default'),
+  setCheckoutDefault: (id: number) => api.put('/admin/payment-channels/checkout-default', { default_payment_channel_id: id }),
   getPaymentChannel: (id: number) => api.get(`/admin/payment-channels/${id}`),
   testWechatPayPublicKey: (id: number) => api.post(`/admin/payment-channels/${id}/wechatpay-public-key-test`, {}),
   updatePaymentChannel: (id: number, data: Partial<AdminPaymentChannel>) => api.put(`/admin/payment-channels/${id}`, data),
@@ -512,8 +514,8 @@ export const adminAPI = {
     api.get('/admin/resellers/withdraws', { params }),
   rejectResellerWithdraw: (id: number, data: { reason?: string }) =>
     api.post(`/admin/resellers/withdraws/${id}/reject`, data),
-  payResellerWithdraw: (id: number) =>
-    api.post(`/admin/resellers/withdraws/${id}/pay`, {}),
+  payResellerWithdraw: (id: number, data?: { fee_amount?: string }) =>
+    api.post(`/admin/resellers/withdraws/${id}/pay`, data ?? {}),
   getResellerProfiles: (params?: Record<string, unknown>) =>
     api.get('/admin/resellers/profiles', { params }),
   getResellerProfile: (id: number) =>
