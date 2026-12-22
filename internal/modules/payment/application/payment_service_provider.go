@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -178,63 +179,94 @@ func (s *PaymentService) applyProviderPayment(input CreatePaymentInput, order *o
 		ReturnURL: resolveTenantReturnURL(input.Context, input.RequestScheme, channel),
 	}
 
-	result, err := p.CreatePayment(gatewayCtx, channel.ConfigJSON, createInput)
-	if err != nil {
-		return mapProviderErrorToService(err)
+	// 按唯一金额匹配到账的网关（BinancePay）：同渠道建单在进程内串行，分配时避开仍在匹配窗口内的金额，
+	// 并在写入事务内锁定渠道行复检冲突（覆盖多实例并发），冲突时重新分配，避免两笔支付拿到相同的付款金额。
+	poller, isTransferPoller := p.(paymentcontract.GatewayTransferPoller)
+	if isTransferPoller {
+		unlock := lockTransferChannel(channel.ID)
+		defer unlock()
 	}
 
-	// 把 result 写回 payment 字段
-	payment.PayURL = strings.TrimSpace(result.RedirectURL)
-	payment.QRCode = strings.TrimSpace(result.QRCodeURL)
-	if result.ProviderRef != "" {
-		payment.ProviderRef = result.ProviderRef
-	}
-	// 确保 ProviderRef 始终有值（各 adapter 可能返回空，如 wechat CreatePayment 阶段）。
-	// 主动查询必须使用实际提交到网关的订单号，而不是业务订单号。
-	if payment.ProviderRef == "" {
-		payment.ProviderRef = providerOrderNo
-	}
-	if result.Payload != nil {
-		payment.ProviderPayload = result.Payload
-	}
-	// DisplayChannelType 是 adapter 返回的“展示用渠道类型”。
-	// 例如 BEpusdt 新格式的 payment.channel_type 固定为 bepusdt，
-	// 但交易模式实际展示应使用 config_json.trade_type（如 usdt.arbitrum）。
-	// 这里统一写入 provider_payload.display_channel_type，供通知、后台列表等展示层读取，
-	// 避免修改 payment.channel_type 的数据库语义。
-	if displayChannelType := strings.TrimSpace(result.DisplayChannelType); displayChannelType != "" {
-		if payment.ProviderPayload == nil {
-			payment.ProviderPayload = jsonmap.JSON{}
+	for attempt := 1; ; attempt++ {
+		if isTransferPoller {
+			payloads, listErr := s.activeTransferPayloads(channel, poller, payment.ID)
+			if listErr != nil {
+				return ErrPaymentUpdateFailed
+			}
+			createInput.ActiveTransferPayloads = payloads
 		}
-		payment.ProviderPayload["display_channel_type"] = displayChannelType
-	}
-	// P1.2c: 用 wrapper 转换后的 amount/currency 更新 payment 记录，
-	// 保持 DB 状态与实际发给网关的金额/币种一致（P1.2c Task 1 把 conversion 下沉到 wrapper）。
-	if strings.TrimSpace(result.CurrencySent) != "" {
-		payment.Currency = result.CurrencySent
-	}
-	if strings.TrimSpace(result.AmountSent) != "" {
-		if d, parseErr := decimal.NewFromString(result.AmountSent); parseErr == nil {
-			payment.Amount = money.Amount{Decimal: d}
-		}
-	}
-	payment.Status = constants.PaymentStatusPending
-	payment.UpdatedAt = time.Now()
 
-	// 网关请求期间该支付可能已被钱包支付替代、回调或过期；只有仍是 initiated 才写回，避免旧快照覆盖新状态。
-	return s.paymentRepo.WithinTransaction(func(tx paymentcontract.Transaction) error {
-		current, err := tx.Payments().GetByIDForUpdate(payment.ID)
+		result, err := p.CreatePayment(gatewayCtx, channel.ConfigJSON, createInput)
 		if err != nil {
+			return mapProviderErrorToService(err)
+		}
+
+		// 把 result 写回 payment 字段
+		payment.PayURL = strings.TrimSpace(result.RedirectURL)
+		payment.QRCode = strings.TrimSpace(result.QRCodeURL)
+		if result.ProviderRef != "" {
+			payment.ProviderRef = result.ProviderRef
+		}
+		// 确保 ProviderRef 始终有值（各 adapter 可能返回空，如 wechat CreatePayment 阶段）。
+		// 主动查询必须使用实际提交到网关的订单号，而不是业务订单号。
+		if payment.ProviderRef == "" {
+			payment.ProviderRef = providerOrderNo
+		}
+		if result.Payload != nil {
+			payment.ProviderPayload = result.Payload
+		}
+		// DisplayChannelType 是 adapter 返回的“展示用渠道类型”。
+		// 例如 BEpusdt 新格式的 payment.channel_type 固定为 bepusdt，
+		// 但交易模式实际展示应使用 config_json.trade_type（如 usdt.arbitrum）。
+		// 这里统一写入 provider_payload.display_channel_type，供通知、后台列表等展示层读取，
+		// 避免修改 payment.channel_type 的数据库语义。
+		if displayChannelType := strings.TrimSpace(result.DisplayChannelType); displayChannelType != "" {
+			if payment.ProviderPayload == nil {
+				payment.ProviderPayload = jsonmap.JSON{}
+			}
+			payment.ProviderPayload["display_channel_type"] = displayChannelType
+		}
+		// P1.2c: 用 wrapper 转换后的 amount/currency 更新 payment 记录，
+		// 保持 DB 状态与实际发给网关的金额/币种一致（P1.2c Task 1 把 conversion 下沉到 wrapper）。
+		if strings.TrimSpace(result.CurrencySent) != "" {
+			payment.Currency = result.CurrencySent
+		}
+		if strings.TrimSpace(result.AmountSent) != "" {
+			if d, parseErr := decimal.NewFromString(result.AmountSent); parseErr == nil {
+				payment.Amount = money.Amount{Decimal: d}
+			}
+		}
+		payment.Status = constants.PaymentStatusPending
+		payment.UpdatedAt = time.Now()
+
+		// 网关请求期间该支付可能已被钱包支付替代、回调或过期；只有仍是 initiated 才写回，避免旧快照覆盖新状态。
+		err = s.paymentRepo.WithinTransaction(func(tx paymentcontract.Transaction) error {
+			if isTransferPoller {
+				if err := ensureTransferMatchKeyUnique(tx, poller, channel.ID, payment, payment.UpdatedAt); err != nil {
+					return err
+				}
+			}
+			current, err := tx.Payments().GetByIDForUpdate(payment.ID)
+			if err != nil {
+				return ErrPaymentUpdateFailed
+			}
+			if current == nil || current.Status != constants.PaymentStatusInitiated {
+				return ErrPaymentStatusInvalid
+			}
+			if err := tx.Payments().Update(payment); err != nil {
+				return ErrPaymentUpdateFailed
+			}
+			return nil
+		})
+		if errors.Is(err, errTransferMatchKeyConflict) {
+			if attempt < transferAllocMaxAttempts {
+				log.Warnw("payment_transfer_amount_conflict_retry", "attempt", attempt)
+				continue
+			}
 			return ErrPaymentUpdateFailed
 		}
-		if current == nil || current.Status != constants.PaymentStatusInitiated {
-			return ErrPaymentStatusInvalid
-		}
-		if err := tx.Payments().Update(payment); err != nil {
-			return ErrPaymentUpdateFailed
-		}
-		return nil
-	})
+		return err
+	}
 }
 
 // TestChannelSecurity 对已保存的微信支付渠道执行官方非交易安全诊断。

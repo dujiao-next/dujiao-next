@@ -9,6 +9,7 @@ import (
 	"github.com/dujiao-next/internal/persistence/gormutil"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ChannelStore 是支付渠道的 GORM 实现。
@@ -46,6 +47,21 @@ func (r *ChannelStore) Delete(id uint) error {
 func (r *ChannelStore) GetByID(id uint) (*paymentdomain.PaymentChannel, error) {
 	var channel paymentdomain.PaymentChannel
 	if err := r.db.Where("deleted_at IS NULL").First(&channel, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &channel, nil
+}
+
+// GetByIDForUpdate 事务中加行锁读取支付渠道，不存在返回 (nil, nil)。
+func (r *ChannelStore) GetByIDForUpdate(id uint) (*paymentdomain.PaymentChannel, error) {
+	if id == 0 {
+		return nil, nil
+	}
+	var channel paymentdomain.PaymentChannel
+	if err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("deleted_at IS NULL").First(&channel, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}

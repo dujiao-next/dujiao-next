@@ -303,3 +303,40 @@ func (r *Store) GetByIDForUpdate(id uint) (*paymentdomain.Payment, error) {
 	}
 	return &payment, nil
 }
+
+// ListTransferCandidates 返回渠道下仍可能被收款流水匹配的支付，直接在 SQL 中按状态与时间窗口过滤并限制条数，
+// 避免高频轮询把历史成功 / 失败 / 早已过期的记录全部加载到内存。
+func (r *Store) ListTransferCandidates(channelID uint, createdFrom, expiredAfter time.Time, limit int) ([]paymentdomain.Payment, error) {
+	if channelID == 0 {
+		return []paymentdomain.Payment{}, nil
+	}
+	query := r.db.Model(&paymentdomain.Payment{}).
+		Select(
+			"id",
+			"order_id",
+			"channel_id",
+			"provider_type",
+			"channel_type",
+			"amount",
+			"currency",
+			"status",
+			"provider_payload",
+			"created_at",
+			"expired_at",
+		).
+		Where("deleted_at IS NULL AND channel_id = ? AND created_at >= ?", channelID, createdFrom).
+		Where("(status = ? OR (status = ? AND expired_at IS NOT NULL AND expired_at >= ?))",
+			constants.PaymentStatusPending,
+			constants.PaymentStatusExpired,
+			expiredAfter,
+		).
+		Order("id desc")
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	var payments []paymentdomain.Payment
+	if err := query.Find(&payments).Error; err != nil {
+		return nil, err
+	}
+	return payments, nil
+}

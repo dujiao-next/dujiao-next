@@ -104,7 +104,7 @@ export function usePayment() {
     return value === '1' || value === 'true' || value === 'yes'
   }
 
-  const paymentReturnMarkers = ['epay_return', 'alipay_return', 'wechat_return', 'epusdt_return', 'bepusdt_return', 'tokenpay_return', 'okpay_return', 'pp_return', 'stripe_return']
+  const paymentReturnMarkers = ['epay_return', 'alipay_return', 'wechat_return', 'epusdt_return', 'bepusdt_return', 'tokenpay_return', 'okpay_return', 'binancepay_return', 'pp_return', 'stripe_return']
   const rechargeBizType = computed(() => readRouteQueryValue('biz_type').toLowerCase())
   const rechargeNoQuery = computed(() => {
     const rechargeNo = readRouteQueryValue('recharge_no')
@@ -215,6 +215,9 @@ export function usePayment() {
   const cryptoWalletAddress = computed(() => String(paymentResult.value?.wallet_address || '').trim())
   const cryptoChainAmount = computed(() => String(paymentResult.value?.chain_amount || '').trim())
   const cryptoChain = computed(() => String(paymentResult.value?.chain || '').trim())
+  // Binance Pay 展示的是收款 Binance ID 而不是链上钱包地址，标签与复制按钮文案需区分。
+  const isBinancePayChain = computed(() => cryptoChain.value.toLowerCase() === 'binancepay')
+  const copyWalletAddressLabel = computed(() => t(isBinancePayChain.value ? 'payment.copyBinanceId' : 'payment.copyWalletAddress'))
   const cryptoTokenID = computed(() => String(paymentResult.value?.token_id || '').trim())
   const cryptoTokenLabel = computed(() => {
     const tokenID = cryptoTokenID.value
@@ -236,6 +239,7 @@ export function usePayment() {
       eth: 'Ethereum',
       bsc: 'BNB Smart Chain',
       polygon: 'Polygon',
+      binancepay: 'Binance Pay',
     }
     return labels[normalized] || value
   }
@@ -266,7 +270,7 @@ export function usePayment() {
     if (cryptoWalletAddress.value) {
       details.push({
         key: 'wallet_address',
-        label: t('payment.walletAddress'),
+        label: t(isBinancePayChain.value ? 'payment.binanceId' : 'payment.walletAddress'),
         value: cryptoWalletAddress.value,
       })
     }
@@ -409,6 +413,13 @@ export function usePayment() {
     return formatMoney(String(paymentResult.value?.fee_amount || '0'), order.value?.currency)
   })
   const payableAmountDisplay = computed(() => {
+    // 链上付款金额与结算币种相同（如 Binance Pay 的 USDT）时，付款人必须按含唯一尾数的
+    // chain_amount 精确付款；payment.Amount 只是两位小数的基础金额，直接展示会与链上应付数量不一致。
+    const chainAmount = cryptoChainAmount.value
+    const settleCurrency = String(payableAmountCurrency.value || '').trim().toUpperCase()
+    if (chainAmount && settleCurrency && cryptoTokenLabel.value === settleCurrency) {
+      return formatMoney(chainAmount, payableAmountCurrency.value)
+    }
     if (paymentResult.value?.payable_amount !== undefined && paymentResult.value?.payable_amount !== null && paymentResult.value?.payable_amount !== '') {
       return formatMoney(String(paymentResult.value.payable_amount), payableAmountCurrency.value)
     }
@@ -1430,6 +1441,7 @@ export function usePayment() {
     // actions
     handleCopyPayLink,
     handleCopyWalletAddress,
+    copyWalletAddressLabel,
     handleOpenPayLink,
     restoreCachedPayment,
     handleChangePaymentMethod,
