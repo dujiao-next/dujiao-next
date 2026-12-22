@@ -61,7 +61,7 @@ func TestSyncSingleProductSKUMultipleRowsKeepsSingleActive(t *testing.T) {
 	}
 
 	targetPrice := decimal.RequireFromString("88.88")
-	if err := service.syncSingleProductSKU(repo, nil, productID, "", targetPrice, decimal.Zero, stockPtr(5)); err != nil {
+	if err := service.syncSingleProductSKU(repo, nil, productID, "", targetPrice, decimal.Zero, stockPtr(5), false); err != nil {
 		t.Fatalf("sync single sku failed: %v", err)
 	}
 
@@ -117,7 +117,7 @@ func TestSyncSingleProductSKURenamesSurvivorToDefault(t *testing.T) {
 	}
 
 	targetPrice := decimal.RequireFromString("12.34")
-	if err := service.syncSingleProductSKU(repo, nil, productID, "", targetPrice, decimal.Zero, stockPtr(7)); err != nil {
+	if err := service.syncSingleProductSKU(repo, nil, productID, "", targetPrice, decimal.Zero, stockPtr(7), false); err != nil {
 		t.Fatalf("sync single sku failed: %v", err)
 	}
 
@@ -166,7 +166,7 @@ func TestSyncSingleProductSKURejectsRemovingSKUWithCardSecretStock(t *testing.T)
 	}
 
 	cardSecrets := &memoryCardSecretRepo{available: map[uint]int64{withStock.ID: 3}}
-	err := service.syncSingleProductSKU(repo, cardSecrets, productID, constants.FulfillmentTypeAuto, decimal.NewFromInt(10), decimal.Zero, stockPtr(0))
+	err := service.syncSingleProductSKU(repo, cardSecrets, productID, constants.FulfillmentTypeAuto, decimal.NewFromInt(10), decimal.Zero, stockPtr(0), false)
 	if !errors.Is(err, productcontract.ErrProductSKUHasCardSecretStock) {
 		t.Fatalf("expected ErrProductSKUHasCardSecretStock, got %v", err)
 	}
@@ -227,7 +227,7 @@ func TestSyncSingleProductSKUNoActivePrefersDefaultCode(t *testing.T) {
 	}
 
 	targetPrice := decimal.RequireFromString("19.90")
-	if err := service.syncSingleProductSKU(repo, nil, productID, "", targetPrice, decimal.Zero, stockPtr(6)); err != nil {
+	if err := service.syncSingleProductSKU(repo, nil, productID, "", targetPrice, decimal.Zero, stockPtr(6), false); err != nil {
 		t.Fatalf("sync single sku failed: %v", err)
 	}
 
@@ -385,7 +385,7 @@ func TestSyncSingleProductSKUSingleModeClearsSurvivingAffiliateRate(t *testing.T
 	}
 
 	targetPrice := decimal.NewFromInt(20)
-	if err := service.syncSingleProductSKU(repo, nil, productID, "", targetPrice, decimal.Zero, stockPtr(5)); err != nil {
+	if err := service.syncSingleProductSKU(repo, nil, productID, "", targetPrice, decimal.Zero, stockPtr(5), false); err != nil {
 		t.Fatalf("sync single sku failed: %v", err)
 	}
 
@@ -457,5 +457,111 @@ func TestUpdateMappedProductPreservesSyncedCostPrice(t *testing.T) {
 	}
 	if len(rows) != 1 || !rows[0].CostPriceAmount.Equal(decimal.NewFromInt(50)) {
 		t.Fatalf("sku cost price must stay 50, got %+v", rows)
+	}
+}
+
+// 按 sku_code（id == 0）匹配已有 SKU 时，商品成本价同样不得被表单的历史成本价覆盖。
+func TestUpdateMappedProductPreservesSyncedCostPriceWhenMatchedByCode(t *testing.T) {
+	repo := &formProductRepo{product: productdomain.Product{
+		ID:               103,
+		Slug:             "mapped-code",
+		IsMapped:         true,
+		FulfillmentType:  constants.FulfillmentTypeUpstream,
+		PurchaseType:     constants.ProductPurchaseMember,
+		StockDisplayMode: constants.ProductStockDisplayStatus,
+		PriceAmount:      money.FromDecimal(decimal.NewFromInt(80)),
+		CostPriceAmount:  money.FromDecimal(decimal.NewFromInt(50)),
+	}}
+	skus := &memorySKURepository{}
+	existing := productdomain.ProductSKU{
+		ProductID:       103,
+		SKUCode:         "A",
+		PriceAmount:     money.FromDecimal(decimal.NewFromInt(80)),
+		CostPriceAmount: money.FromDecimal(decimal.NewFromInt(50)),
+		IsActive:        true,
+	}
+	if err := skus.Create(&existing); err != nil {
+		t.Fatalf("create sku failed: %v", err)
+	}
+	service := NewWriteService(Options{Products: repo, SKUs: skus, Transactions: formUnitOfWork{
+		repos: TransactionRepositories{Products: repo, SKUs: skus},
+	}})
+	active := true
+	product, err := service.Update("103", CreateProductInput{
+		Slug:             "mapped-code",
+		PriceAmount:      decimal.NewFromInt(80),
+		CostPriceAmount:  decimal.NewFromInt(70), // 旧表单里的历史成本价
+		PurchaseType:     constants.ProductPurchaseMember,
+		FulfillmentType:  constants.FulfillmentTypeUpstream,
+		StockDisplayMode: constants.ProductStockDisplayStatus,
+		SKUs: []ProductSKUInput{{
+			ID:              0,
+			SKUCode:         "A",
+			PriceAmount:     decimal.NewFromInt(80),
+			CostPriceAmount: decimal.NewFromInt(70),
+			IsActive:        &active,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("update mapped product failed: %v", err)
+	}
+	if !product.CostPriceAmount.Equal(decimal.NewFromInt(50)) {
+		t.Fatalf("product cost price = %s, want preserved 50", product.CostPriceAmount.String())
+	}
+	rows, err := skus.ListByProduct(103, false)
+	if err != nil {
+		t.Fatalf("list sku failed: %v", err)
+	}
+	if len(rows) != 1 || !rows[0].CostPriceAmount.Equal(decimal.NewFromInt(50)) {
+		t.Fatalf("sku cost price must stay 50, got %+v", rows)
+	}
+}
+
+// 单规格对接商品编辑时不得覆盖 SKU 成本价，且商品成本价以事务内落库后的 SKU 为准。
+func TestUpdateMappedProductSingleSpecPreservesSyncedCostPrice(t *testing.T) {
+	repo := &formProductRepo{product: productdomain.Product{
+		ID:               104,
+		Slug:             "mapped-single",
+		IsMapped:         true,
+		FulfillmentType:  constants.FulfillmentTypeUpstream,
+		PurchaseType:     constants.ProductPurchaseMember,
+		StockDisplayMode: constants.ProductStockDisplayStatus,
+		PriceAmount:      money.FromDecimal(decimal.NewFromInt(80)),
+		CostPriceAmount:  money.FromDecimal(decimal.NewFromInt(50)), // 打开表单时的旧商品成本价
+	}}
+	skus := &memorySKURepository{}
+	existing := productdomain.ProductSKU{
+		ProductID:       104,
+		SKUCode:         productdomain.DefaultSKUCode,
+		PriceAmount:     money.FromDecimal(decimal.NewFromInt(80)),
+		CostPriceAmount: money.FromDecimal(decimal.NewFromInt(60)), // 同步任务已更新的 SKU 成本价
+		IsActive:        true,
+	}
+	if err := skus.Create(&existing); err != nil {
+		t.Fatalf("create sku failed: %v", err)
+	}
+	service := NewWriteService(Options{Products: repo, SKUs: skus, Transactions: formUnitOfWork{
+		repos: TransactionRepositories{Products: repo, SKUs: skus},
+	}})
+	product, err := service.Update("104", CreateProductInput{
+		Slug:             "mapped-single",
+		PriceAmount:      decimal.NewFromInt(80),
+		CostPriceAmount:  decimal.NewFromInt(70), // 旧表单里的历史成本价
+		PurchaseType:     constants.ProductPurchaseMember,
+		FulfillmentType:  constants.FulfillmentTypeUpstream,
+		StockDisplayMode: constants.ProductStockDisplayStatus,
+	})
+	if err != nil {
+		t.Fatalf("update mapped product failed: %v", err)
+	}
+	if !product.CostPriceAmount.Equal(decimal.NewFromInt(60)) {
+		t.Fatalf("product cost price = %s, want persisted sku cost 60", product.CostPriceAmount.String())
+	}
+	rows, err := skus.ListByProduct(104, false)
+	if err != nil {
+		t.Fatalf("list sku failed: %v", err)
+	}
+	if len(rows) != 1 || !rows[0].CostPriceAmount.Equal(decimal.NewFromInt(60)) {
+		t.Fatalf("sku cost price must stay 60, got %+v", rows)
 	}
 }

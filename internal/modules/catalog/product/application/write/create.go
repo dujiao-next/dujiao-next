@@ -146,7 +146,7 @@ func (s *WriteService) Create(input CreateProductInput) (*productdomain.Product,
 			if err := s.applyProductSKUsWithStockGuard(skuRepo, cardSecretRepo, product.ID, fulfillmentType, normalizedSKUs, false); err != nil {
 				return err
 			}
-		} else if err := s.syncSingleProductSKU(skuRepo, cardSecretRepo, product.ID, fulfillmentType, priceAmount, costPriceAmount, &manualStockTotal); err != nil {
+		} else if err := s.syncSingleProductSKU(skuRepo, cardSecretRepo, product.ID, fulfillmentType, priceAmount, costPriceAmount, &manualStockTotal, false); err != nil {
 			return err
 		}
 		if input.WholesalePrices != nil {

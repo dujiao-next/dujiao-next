@@ -28,6 +28,7 @@ func (s *WriteService) syncSingleProductSKU(
 	priceAmount decimal.Decimal,
 	costPriceAmount decimal.Decimal,
 	manualStockTotal *int,
+	preserveCostPrice bool,
 ) error {
 	if skuRepo == nil || productID == 0 {
 		return nil
@@ -67,7 +68,9 @@ func (s *WriteService) syncSingleProductSKU(
 
 	target := skus[targetIndex]
 	target.PriceAmount = money.FromDecimal(priceAmount)
-	target.CostPriceAmount = money.FromDecimal(costPriceAmount)
+	if !preserveCostPrice {
+		target.CostPriceAmount = money.FromDecimal(costPriceAmount)
+	}
 	// nil 表示本次未修改库存：保留 SKU 上被下单预占后的实时值
 	if manualStockTotal != nil {
 		target.ManualStockTotal = *manualStockTotal
@@ -273,6 +276,23 @@ func (s *WriteService) normalizeProductSKUInputs(inputs []ProductSKUInput, fulfi
 		manualStockTotal = constants.ManualStockUnlimited
 	}
 	return normalized, minActivePrice, manualStockTotal, nil
+}
+
+// minActiveSKUCostPrice 从已落库的 SKU 列表中取最低活跃 SKU 的成本价。
+func minActiveSKUCostPrice(skus []productdomain.ProductSKU) decimal.Decimal {
+	first := true
+	min := decimal.Zero
+	for _, sku := range skus {
+		if !sku.IsActive {
+			continue
+		}
+		d := sku.CostPriceAmount.Decimal
+		if first || d.LessThan(min) {
+			min = d
+			first = false
+		}
+	}
+	return min
 }
 
 // minActiveCostPrice 从已标准化的 SKU 列表中取最低活跃 SKU 的成本价
