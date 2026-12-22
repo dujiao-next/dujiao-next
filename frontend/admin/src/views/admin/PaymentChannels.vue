@@ -39,6 +39,41 @@ const route = useRoute()
 const showModal = ref(false)
 const editingId = ref<number | null>(null)
 const { t } = useI18n()
+const checkoutOptions = ref<Pick<AdminPaymentChannel, 'id' | 'name'>[]>([])
+const checkoutDefault = ref('0')
+const savedDefault = ref<number | null>(null)
+const savingDefault = ref(false)
+let defaultRequest = 0
+
+const loadCheckoutDefault = async () => {
+  const request = ++defaultRequest
+  savedDefault.value = null
+  try {
+    const { data } = await adminAPI.getCheckoutDefault()
+    if (request !== defaultRequest) return
+    checkoutOptions.value = data.data.channels
+    savedDefault.value = data.data.default_payment_channel_id
+    checkoutDefault.value = String(savedDefault.value)
+  } catch (error: any) {
+    if (request === defaultRequest) notifyError(error?.message || t('admin.paymentChannels.defaultLoadFailed'))
+  }
+}
+
+const saveCheckoutDefault = async () => {
+  const id = Number(checkoutDefault.value)
+  savingDefault.value = true
+  try {
+    await adminAPI.setCheckoutDefault(id)
+    savedDefault.value = id
+    notifySuccess(t('admin.settings.saved'))
+  } catch (error: any) {
+    notifyError(error?.message || t('admin.settings.saveFailed'))
+    await loadCheckoutDefault()
+  } finally {
+    savingDefault.value = false
+  }
+}
+
 const feeConfig = reactive({
   customer_fee_enabled: false,
   reuse_legacy_order_fee_payment: false,
@@ -247,6 +282,7 @@ const openEditModal = (channel: AdminPaymentChannel) => {
 
 const handleModalSuccess = () => {
   fetchChannels(pagination.value.page)
+  loadCheckoutDefault()
 }
 
 const handleDelete = async (channel: AdminPaymentChannel) => {
@@ -254,6 +290,7 @@ const handleDelete = async (channel: AdminPaymentChannel) => {
   if (!confirmed) return
   await adminAPI.deletePaymentChannel(channel.id)
   fetchChannels(pagination.value.page)
+  loadCheckoutDefault()
 }
 
 const openEditById = async (rawId: unknown) => {
@@ -266,6 +303,7 @@ const openEditById = async (rawId: unknown) => {
 onMounted(() => {
   fetchChannels()
   loadFeeConfig()
+  loadCheckoutDefault()
   openEditById(route.query.channel_id)
 })
 
@@ -287,6 +325,29 @@ watch(
       <Button class="w-full gap-2 sm:w-auto" @click="openCreateModal">
         <span>{{ t('admin.paymentChannels.create') }}</span>
       </Button>
+    </div>
+
+    <div class="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <Label for="checkout-default">{{ t('admin.paymentChannels.checkoutDefault') }}</Label>
+        <p class="mt-1 text-xs text-muted-foreground">{{ t('admin.paymentChannels.checkoutDefaultTip') }}</p>
+      </div>
+      <div class="flex flex-col gap-2 sm:flex-row">
+        <Select v-model="checkoutDefault" :disabled="savedDefault === null || savingDefault">
+          <SelectTrigger id="checkout-default" class="w-full sm:w-64">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="0">{{ t('admin.paymentChannels.noDefault') }}</SelectItem>
+            <SelectItem v-for="option in checkoutOptions" :key="option.id" :value="String(option.id)">
+              {{ option.name }} (#{{ option.id }})
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        <Button :disabled="savedDefault === null || savingDefault || Number(checkoutDefault) === savedDefault" @click="saveCheckoutDefault">
+          {{ savingDefault ? t('admin.settings.actions.saving') : t('admin.settings.actions.save') }}
+        </Button>
+      </div>
     </div>
 
     <div class="rounded-xl border border-border bg-card p-5 shadow-sm">
@@ -405,6 +466,9 @@ watch(
               <div class="flex items-center gap-2">
                 <img v-if="channel.icon" :src="getImageUrl(channel.icon)" class="h-6 w-6 shrink-0 rounded object-contain" />
                 <span class="break-words font-medium text-foreground">{{ channel.name }}</span>
+                <span v-if="channel.id === savedDefault" class="rounded-full bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">
+                  {{ t('admin.paymentChannels.defaultBadge') }}
+                </span>
               </div>
             </TableCell>
             <TableCell class="min-w-[220px] px-6 py-4 text-xs text-muted-foreground">

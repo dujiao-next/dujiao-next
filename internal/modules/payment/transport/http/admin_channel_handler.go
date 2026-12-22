@@ -3,7 +3,11 @@ package paymenthttp
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
+
+	"github.com/dujiao-next/internal/constants"
 
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
@@ -45,6 +49,8 @@ type AdminChannelListFilter struct {
 
 // AdminChannelCatalog 后台支付渠道管理端口。
 type AdminChannelCatalog interface {
+	DefaultPaymentChannelID() (uint, error)
+	SetDefaultPaymentChannel(uint) error
 	ValidateChannel(channel *paymentdomain.PaymentChannel) error
 	GetChannel(id uint) (*paymentdomain.PaymentChannel, error)
 	ListChannels(filter AdminChannelListFilter) ([]paymentdomain.PaymentChannel, int64, error)
@@ -97,6 +103,8 @@ type UpdatePaymentChannelRequest struct {
 // AdminChannelHandler 处理后台支付渠道 HTTP。
 type AdminChannelHandler struct {
 	channels AdminChannelCatalog
+	// Serialize default selection with channel deactivation and deletion.
+	checkoutMu sync.Mutex
 }
 
 func NewAdminChannelHandler(channels AdminChannelCatalog) *AdminChannelHandler {
@@ -104,6 +112,76 @@ func NewAdminChannelHandler(channels AdminChannelCatalog) *AdminChannelHandler {
 		panic("payment admin channel handler: channels is nil")
 	}
 	return &AdminChannelHandler{channels: channels}
+}
+
+func checkoutEligible(channel *paymentdomain.PaymentChannel) bool {
+	return channel != nil && channel.IsActive && channel.DeletedAt == nil &&
+		(len(channel.PaymentTypes) == 0 || slices.Contains(channel.PaymentTypes, constants.PaymentTypeOrder))
+}
+
+// GetCheckoutDefault returns options independently of the paginated admin list.
+func (h *AdminChannelHandler) GetCheckoutDefault(c *gin.Context) {
+	channels, _, err := h.channels.ListChannels(AdminChannelListFilter{ActiveOnly: true})
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.payment_channel_fetch_failed", err)
+		return
+	}
+	id, err := h.channels.DefaultPaymentChannelID()
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.settings_fetch_failed", err)
+		return
+	}
+	options := make([]gin.H, 0, len(channels))
+	var selected uint
+	for i := range channels {
+		channel := &channels[i]
+		if !checkoutEligible(channel) {
+			continue
+		}
+		options = append(options, gin.H{"id": channel.ID, "name": channel.Name})
+		if channel.ID == id {
+			selected = id
+		}
+	}
+	response.Success(c, gin.H{constants.SettingFieldDefaultPaymentChannelID: selected, "channels": options})
+}
+
+func (h *AdminChannelHandler) SetCheckoutDefault(c *gin.Context) {
+	var req struct {
+		ID *uint `json:"default_payment_channel_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	h.checkoutMu.Lock()
+	defer h.checkoutMu.Unlock()
+	id := *req.ID
+	if id != 0 {
+		channel, err := h.channels.GetChannel(id)
+		if err != nil && !errors.Is(err, ErrPaymentChannelNotFound) {
+			ginutil.RespondError(c, response.CodeInternal, "error.payment_channel_fetch_failed", err)
+			return
+		}
+		if err != nil || !checkoutEligible(channel) {
+			ginutil.RespondError(c, response.CodeBadRequest, "error.payment_channel_invalid", nil)
+			return
+		}
+	}
+	if err := h.channels.SetDefaultPaymentChannel(id); err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.settings_save_failed", err)
+		return
+	}
+	_ = cache.DelAllPublicConfig(c.Request.Context())
+	response.Success(c, gin.H{constants.SettingFieldDefaultPaymentChannelID: id})
+}
+
+func (h *AdminChannelHandler) clearCheckoutDefault(id uint) error {
+	current, err := h.channels.DefaultPaymentChannelID()
+	if err != nil || current != id {
+		return err
+	}
+	return h.channels.SetDefaultPaymentChannel(0)
 }
 
 // CreatePaymentChannel 创建支付渠道
@@ -255,11 +333,19 @@ func (h *AdminChannelHandler) UpdatePaymentChannel(c *gin.Context) {
 		return
 	}
 
+	h.checkoutMu.Lock()
+	defer h.checkoutMu.Unlock()
 	if err := h.channels.Update(channel); err != nil {
 		ginutil.RespondError(c, response.CodeInternal, "error.payment_channel_update_failed", err)
 		return
 	}
-	_ = cache.DelAllPublicConfig(c.Request.Context())
+	defer cache.DelAllPublicConfig(c.Request.Context())
+	if !checkoutEligible(channel) {
+		if err := h.clearCheckoutDefault(id); err != nil {
+			ginutil.RespondError(c, response.CodeInternal, "error.settings_save_failed", err)
+			return
+		}
+	}
 
 	response.Success(c, redactPaymentChannel(channel))
 }
@@ -272,11 +358,17 @@ func (h *AdminChannelHandler) DeletePaymentChannel(c *gin.Context) {
 		return
 	}
 
+	h.checkoutMu.Lock()
+	defer h.checkoutMu.Unlock()
 	if err := h.channels.Delete(id); err != nil {
 		ginutil.RespondError(c, response.CodeInternal, "error.payment_channel_delete_failed", err)
 		return
 	}
-	_ = cache.DelAllPublicConfig(c.Request.Context())
+	defer cache.DelAllPublicConfig(c.Request.Context())
+	if err := h.clearCheckoutDefault(id); err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.settings_save_failed", err)
+		return
+	}
 
 	response.Success(c, gin.H{"deleted": true})
 }

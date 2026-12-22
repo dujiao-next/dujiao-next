@@ -6,6 +6,7 @@ import (
 
 	paymentapp "github.com/dujiao-next/internal/modules/payment/application"
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
+	settingsapp "github.com/dujiao-next/internal/modules/settings/application"
 
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 
@@ -90,8 +91,18 @@ func (a adminRechargeLookupAdapter) GetRechargeOrdersByPaymentIDs(paymentIDs []u
 }
 
 type adminChannelCatalogAdapter struct {
+	settings *settingsapp.Service
 	payments *paymentapp.PaymentService
 	channels paymentcontract.ChannelStore
+}
+
+func (a adminChannelCatalogAdapter) DefaultPaymentChannelID() (uint, error) {
+	return a.settings.DefaultPaymentChannelID()
+}
+
+func (a adminChannelCatalogAdapter) SetDefaultPaymentChannel(id uint) error {
+	_, err := a.settings.Update(constants.SettingKeyCheckoutConfig, map[string]interface{}{constants.SettingFieldDefaultPaymentChannelID: id})
+	return err
 }
 
 func (a adminChannelCatalogAdapter) ValidateChannel(channel *paymentdomain.PaymentChannel) error {

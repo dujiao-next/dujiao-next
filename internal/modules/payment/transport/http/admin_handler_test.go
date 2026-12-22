@@ -93,13 +93,22 @@ type fakeAdminOrderLookup struct {
 }
 
 type fakeAdminChannelCatalog struct {
+	defaultID          uint
 	channel            *paymentdomain.PaymentChannel
 	securityTestResult *paymentcontract.GatewaySecurityTestResult
 	securityTestErr    error
 }
 
+func (f *fakeAdminChannelCatalog) DefaultPaymentChannelID() (uint, error) { return f.defaultID, nil }
+func (f *fakeAdminChannelCatalog) SetDefaultPaymentChannel(id uint) error {
+	f.defaultID = id
+	return nil
+}
 func (f *fakeAdminChannelCatalog) ValidateChannel(*paymentdomain.PaymentChannel) error { return nil }
-func (f *fakeAdminChannelCatalog) GetChannel(uint) (*paymentdomain.PaymentChannel, error) {
+func (f *fakeAdminChannelCatalog) GetChannel(id uint) (*paymentdomain.PaymentChannel, error) {
+	if f.channel == nil || f.channel.ID != id {
+		return nil, ErrPaymentChannelNotFound
+	}
 	copied := *f.channel
 	copied.ConfigJSON = jsonmap.JSON{}
 	for key, value := range f.channel.ConfigJSON {
@@ -703,5 +712,67 @@ func TestGetAdminPaymentRedactsPayloadButPreservesPayerIPCheck(t *testing.T) {
 	}
 	if !foundSummary {
 		t.Fatalf("expected list item to include payer_ip_check summary: %+v", listResp.Data)
+	}
+}
+
+func TestCheckoutDefaultRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	catalog := &fakeAdminChannelCatalog{channel: &paymentdomain.PaymentChannel{
+		ID: 2, Name: "Card", IsActive: true, ConfigJSON: jsonmap.JSON{"secret": "private"},
+	}}
+	router := gin.New()
+	RegisterAdminChannelRoutes(router.Group("/admin"), NewAdminChannelHandler(catalog))
+	const endpoint = "/admin/payment-channels/checkout-default"
+	request := func(method, path, payload string, want int) string {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, req)
+		var result struct {
+			Status int `json:"status_code"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil || result.Status != want {
+			t.Fatalf("%s %s: %s", method, path, recorder.Body.String())
+		}
+		return recorder.Body.String()
+	}
+	const choose = `{"default_payment_channel_id":2}`
+	request(http.MethodPut, endpoint, choose, 0)
+	body := request(http.MethodGet, endpoint, "", 0)
+	if catalog.defaultID != 2 || !strings.Contains(body, `"default_payment_channel_id":2`) || !strings.Contains(body, "Card") || strings.Contains(body, "private") {
+		t.Fatal(body)
+	}
+	for _, payload := range []string{"{}", `{"default_payment_channel_id":-1}`, `{"default_payment_channel_id":3}`} {
+		request(http.MethodPut, endpoint, payload, 400)
+		if catalog.defaultID != 2 {
+			t.Fatal("invalid input changed default")
+		}
+	}
+	request(http.MethodPut, endpoint, `{"default_payment_channel_id":0}`, 0)
+	if catalog.defaultID != 0 {
+		t.Fatal("clear failed")
+	}
+	request(http.MethodPut, endpoint, choose, 0)
+	request(http.MethodPut, "/admin/payment-channels/2", `{"is_active":false}`, 0)
+	if catalog.defaultID != 0 {
+		t.Fatal("disabled default retained")
+	}
+	request(http.MethodPut, endpoint, choose, 400)
+	catalog.channel.IsActive = true
+	catalog.channel.PaymentTypes = []string{"recharge"}
+	request(http.MethodPut, endpoint, choose, 400)
+	if strings.Contains(request(http.MethodGet, endpoint, "", 0), "Card") {
+		t.Fatal("recharge-only option")
+	}
+	catalog.channel.PaymentTypes = []string{"order"}
+	request(http.MethodPut, endpoint, choose, 0)
+	request(http.MethodDelete, "/admin/payment-channels/1", "", 0)
+	if catalog.defaultID != 2 {
+		t.Fatal("unrelated deletion reset the default")
+	}
+	request(http.MethodDelete, "/admin/payment-channels/2", "", 0)
+	if catalog.defaultID != 0 {
+		t.Fatal("deleted default retained")
 	}
 }

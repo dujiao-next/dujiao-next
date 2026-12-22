@@ -43,7 +43,7 @@ func New(c *container.Container) Handlers {
 			adminPaymentConfirmerAdapter{payments: c.PaymentService},
 		),
 		AdminChannel: paymenttransport.NewAdminChannelHandler(
-			adminChannelCatalogAdapter{payments: c.PaymentService, channels: c.PaymentChannelStore},
+			adminChannelCatalogAdapter{settings: c.SettingService, payments: c.PaymentService, channels: c.PaymentChannelStore},
 		),
 		Webhook: paymenttransport.NewWebhookHandler(
 			webhookServiceAdapter{payments: c.PaymentService},

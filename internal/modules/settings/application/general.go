@@ -100,6 +100,23 @@ func (s *Service) GetConfig(defaults map[string]interface{}) (map[string]interfa
 	return data, nil
 }
 
+// DefaultPaymentChannelID reads the optional storefront checkout preference.
+func (s *Service) DefaultPaymentChannelID() (uint, error) {
+	value, err := s.GetByKey(constants.SettingKeyCheckoutConfig)
+	if err != nil || value[constants.SettingFieldDefaultPaymentChannelID] == nil {
+		return 0, err
+	}
+	switch id := value[constants.SettingFieldDefaultPaymentChannelID].(type) {
+	case uint:
+		return id, nil
+	case float64: // JSON decoded by the settings store
+		if id > 0 && id == float64(uint(id)) {
+			return uint(id), nil
+		}
+	}
+	return 0, nil
+}
+
 // DefaultOrderConfig 默认订单配置。
 func DefaultOrderConfig() OrderConfig {
 	return OrderConfig{
