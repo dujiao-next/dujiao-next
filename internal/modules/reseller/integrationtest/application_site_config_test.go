@@ -150,9 +150,10 @@ func TestResellerSiteConfigServiceApplyPublicConfigOverlay(t *testing.T) {
 	resellerID := profile.ID
 	base := map[string]interface{}{
 		"brand": map[string]interface{}{
-			"site_name": "Main Store",
-			"site_icon": "/dj.svg",
-			"site_url":  "https://main.example.test",
+			"site_name":  "Main Store",
+			"site_icon":  "/dj.svg",
+			"site_url":   "https://main.example.test",
+			"admin_name": "Main Admin",
 		},
 		"currency": "CNY",
 		"contact": map[string]interface{}{
@@ -177,6 +178,9 @@ func TestResellerSiteConfigServiceApplyPublicConfigOverlay(t *testing.T) {
 	}
 	if brand["site_url"] != "https://shop.example.test" {
 		t.Fatalf("reseller brand must not inherit the main site URL: %+v", brand)
+	}
+	if _, exists := brand["admin_name"]; exists {
+		t.Fatalf("reseller brand must not inherit the main admin name: %+v", brand)
 	}
 	if out["currency"] != "CNY" {
 		t.Fatalf("global inherited fields should remain, got currency=%v", out["currency"])

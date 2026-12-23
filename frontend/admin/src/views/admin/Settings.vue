@@ -638,7 +638,7 @@ const saveSiteSettings = async () => {
     },
   }
   const response = await adminAPI.updateSettings(payload)
-  adminBrand.setName(response.data.data.brand.admin_name)
+  adminBrand.setName(response.data?.data?.brand?.admin_name)
   form.brand.admin_name = adminBrand.name
   applySiteIcon(form.brand.site_icon)
 }
