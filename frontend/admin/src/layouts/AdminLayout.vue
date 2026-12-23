@@ -58,6 +58,7 @@ import SystemUpdateDialog from '@/components/SystemUpdateDialog.vue'
 import { useAdminAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
+import { useAdminBrandStore } from '@/stores/adminBrand'
 import { applySiteIcon } from '@/utils/favicon'
 import { adminUrl } from '@/utils/adminBase'
 
@@ -104,6 +105,7 @@ const readExpandedGroups = () => {
   }
 }
 
+const adminBrand = useAdminBrandStore()
 const { t, locale } = useI18n()
 const route = useRoute()
 const authStore = useAdminAuthStore()
@@ -737,6 +739,7 @@ onMounted(() => {
   // Fetch app version and site URL
   adminAPI.getPublicConfig().then((res) => {
     const payload = res.data?.data
+    adminBrand.setName(payload?.brand?.admin_name)
     applySiteIcon(payload?.brand?.site_icon)
     const ver = payload?.app_version
     if (typeof ver === 'string') {
@@ -763,11 +766,11 @@ onBeforeUnmount(() => {
         :class="sidebarCollapsed ? 'w-16' : 'w-64'"
       >
         <div class="py-6" :class="sidebarCollapsed ? 'px-2' : 'px-6'">
-          <div v-if="!sidebarCollapsed" class="text-xl font-semibold tracking-tight">
-            {{ t('admin.brand') }}
+          <div v-if="!sidebarCollapsed" class="break-all text-xl font-semibold tracking-tight">
+            {{ adminBrand.name || t('admin.brand') }}
           </div>
-          <div v-if="!sidebarCollapsed" class="text-xs text-muted-foreground mt-1">{{ t('admin.layout.controlRoom') }}</div>
-          <div v-if="sidebarCollapsed" class="text-lg font-semibold tracking-tight text-center">D&J</div>
+          <div v-if="!sidebarCollapsed" class="break-all text-xs text-muted-foreground mt-1">{{ t('admin.layout.controlRoom', { brand: adminBrand.name || t('admin.brand') }) }}</div>
+          <div v-if="sidebarCollapsed" class="truncate text-lg font-semibold tracking-tight text-center" :title="adminBrand.name || t('admin.brand')">{{ adminBrand.shortName }}</div>
         </div>
         <div v-if="!sidebarCollapsed" class="px-3 pb-2">
           <Input
@@ -882,10 +885,10 @@ onBeforeUnmount(() => {
         <SheetContent side="left" class="w-72 p-0 flex flex-col">
           <SheetTitle class="sr-only">{{ t('admin.layout.navigation') }}</SheetTitle>
           <div class="px-6 py-6">
-            <div class="text-xl font-semibold tracking-tight">
-              {{ t('admin.brand') }}
+            <div class="break-all text-xl font-semibold tracking-tight">
+              {{ adminBrand.name || t('admin.brand') }}
             </div>
-            <div class="text-xs text-muted-foreground mt-1">{{ t('admin.layout.controlRoom') }}</div>
+            <div class="break-all text-xs text-muted-foreground mt-1">{{ t('admin.layout.controlRoom', { brand: adminBrand.name || t('admin.brand') }) }}</div>
           </div>
           <div class="px-3 pb-2">
             <Input
@@ -962,7 +965,7 @@ onBeforeUnmount(() => {
               <ChevronsRight v-if="sidebarCollapsed" class="h-4 w-4" />
               <ChevronsLeft v-else class="h-4 w-4" />
             </Button>
-            <div class="text-sm text-muted-foreground hidden sm:block">{{ t('admin.layout.workspace') }}</div>
+            <div class="hidden max-w-[35vw] truncate text-sm text-muted-foreground sm:block">{{ adminBrand.name || t('admin.layout.workspace') }}</div>
           </div>
           <div class="flex items-center gap-2">
             <Select

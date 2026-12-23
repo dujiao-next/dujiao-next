@@ -590,7 +590,7 @@ const messages = {
     admin: {
       brand: 'Dujiao-Next Admin',
       layout: {
-        controlRoom: 'Dujiao-Next Admin 控制台',
+        controlRoom: '{brand} 控制台',
         workspace: 'Dujiao-Next Admin 后台',
         navigation: '导航菜单',
         collapseSidebar: '收起侧边栏',
@@ -3269,6 +3269,8 @@ const messages = {
           title: '品牌展示配置',
           subtitle: '配置前台导航栏品牌展示文案',
           siteName: '站点名称',
+          adminName: '管理后台名称',
+          adminNameTip: '显示在公开登录页、后台导航和浏览器标签页。留空恢复默认名称。',
           siteNamePlaceholder: '例如：Dujiao-Next',
           siteUrl: '站点网址',
           siteUrlPlaceholder: '例如：https://example.com',
@@ -5374,7 +5376,7 @@ const messages = {
     admin: {
       brand: 'Dujiao-Next Admin',
       layout: {
-        controlRoom: 'Dujiao-Next Admin 控制台',
+        controlRoom: '{brand} 控制台',
         workspace: 'Dujiao-Next Admin 後台',
         navigation: '導航選單',
         collapseSidebar: '收起側邊欄',
@@ -8053,6 +8055,8 @@ const messages = {
           title: '品牌展示配置',
           subtitle: '配置前台導覽列品牌展示文案',
           siteName: '站點名稱',
+          adminName: '管理後台名稱',
+          adminNameTip: '顯示於公開登入頁、後台導覽和瀏覽器分頁。留空恢復預設名稱。',
           siteNamePlaceholder: '例如：Dujiao-Next',
           siteUrl: '站點網址',
           siteUrlPlaceholder: '例如：https://example.com',
@@ -10158,7 +10162,7 @@ const messages = {
     admin: {
       brand: 'Dujiao-Next Admin',
       layout: {
-        controlRoom: 'Dujiao-Next Admin Control Panel',
+        controlRoom: '{brand} Control Panel',
         workspace: 'Dujiao-Next Admin Workspace',
         navigation: 'Navigation',
         collapseSidebar: 'Collapse sidebar',
@@ -12837,6 +12841,8 @@ const messages = {
           title: 'Brand Display',
           subtitle: 'Configure brand text shown on front-end navbar',
           siteName: 'Site name',
+          adminName: 'Admin panel name',
+          adminNameTip: 'Shown on the public login page, in the admin navigation and on the browser tab. Leave blank to restore the default.',
           siteNamePlaceholder: 'e.g. Dujiao-Next',
           siteUrl: 'Site URL',
           siteUrlPlaceholder: 'e.g. https://example.com',

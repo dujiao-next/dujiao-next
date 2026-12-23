@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAdminAuthStore } from '@/stores/auth'
 import { adminAPI, type CaptchaPayload } from '@/api/admin'
+import { useAdminBrandStore } from '@/stores/adminBrand'
 import { applySiteIcon } from '@/utils/favicon'
 import ImageCaptcha from '@/components/captcha/ImageCaptcha.vue'
 import TurnstileCaptcha from '@/components/captcha/TurnstileCaptcha.vue'
@@ -158,11 +159,13 @@ const backToPassword = () => {
   recoveryCode.value = ''
 }
 
+const adminBrand = useAdminBrandStore()
 const loadCaptchaConfig = async () => {
   loadingCaptcha.value = true
   try {
     const res = await adminAPI.getPublicConfig()
     const payload = res.data?.data as any
+    adminBrand.setName(payload?.brand?.admin_name)
     applySiteIcon(payload?.brand?.site_icon)
     captchaConfig.value = payload?.captcha || null
   } catch {
@@ -186,6 +189,7 @@ onUnmounted(() => {
     <div class="w-full max-w-md">
       <Card class="border-border shadow-sm">
         <CardHeader>
+          <p v-if="adminBrand.name" class="break-all text-sm font-medium text-muted-foreground">{{ adminBrand.name }}</p>
           <CardTitle class="text-2xl">
             {{ step === 'password' ? t('admin.login.title') : t('admin.login.totp.title') }}
           </CardTitle>

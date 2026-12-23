@@ -379,6 +379,8 @@ func (s *SiteConfigService) ApplyPublicConfigOverlay(ctx context.Context, tenant
 		brandHost = tenant.PrimaryDomain
 	}
 	brand["site_url"] = mailbrand.ResellerFallback(brandHost).SiteURL
+	// 管理后台名称是主站自定义标识，白标分销站不能继承
+	delete(brand, "admin_name")
 	out["brand"] = brand
 	if s == nil || s.repo == nil {
 		return out, nil
