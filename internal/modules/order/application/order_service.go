@@ -69,6 +69,7 @@ type AffiliateOrderLifecycle interface {
 
 // resellerAccountingTransactions 是订单事务内调用分销账务用例的最小端口。
 type resellerAccountingTransactions interface {
+	RefreshAfterOrderDeletion(store resellercontract.BalanceAccountStore, scopes []resellercontract.LedgerScope) error
 	PostOrderProfitForOrder(store resellercontract.AccountingLedgerStore, order *orderdomain.Order) error
 	HandleRefundDeduct(
 		store resellercontract.AccountingLedgerStore,

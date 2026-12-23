@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/logger"
 	channelclientapp "github.com/dujiao-next/internal/modules/channelclient/application"
 	"github.com/dujiao-next/internal/queue"
@@ -33,6 +34,14 @@ func (c *Consumer) handleBotNotify(_ context.Context, task *asynq.Task) error {
 	if strings.TrimSpace(payload.TelegramUserID) == "" {
 		logger.Debugw("worker_bot_notify_skip_invalid", "event_type", payload.EventType, "order_id", payload.OrderID, "telegram_user_id", payload.TelegramUserID, "recharge_no", payload.RechargeNo)
 		return nil
+	}
+
+	// 订单可能在任务排队期间被永久删除。钱包充值不依赖商品订单。
+	if payload.OrderID != 0 && payload.EventType != queue.BotNotifyEventWalletRechargeSucceeded && c.NotificationLogRepo != nil {
+		exists, err := c.NotificationLogRepo.SourceExists(constants.NotificationBizTypeOrder, payload.OrderID)
+		if err != nil || !exists {
+			return err
+		}
 	}
 
 	// 从 DB 读取 telegram_bot 类型的活跃 ChannelClient

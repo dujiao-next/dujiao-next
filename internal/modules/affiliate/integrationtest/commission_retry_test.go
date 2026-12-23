@@ -41,7 +41,7 @@ func TestHandleOrderPaidSkipsRefundedOrder(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			_, db, _ := setupAffiliateServiceTest(t)
-			if err := db.AutoMigrate(&affiliatedomain.Commission{}); err != nil {
+			if err := db.AutoMigrate(&orderdomain.Order{}, &affiliatedomain.Commission{}); err != nil {
 				t.Fatalf("migrate commission: %v", err)
 			}
 			promoter := createAffiliateTestUser(t, db, "promoter@example.com")
@@ -50,6 +50,9 @@ func TestHandleOrderPaidSkipsRefundedOrder(t *testing.T) {
 			order := &orderdomain.Order{
 				ID: 10, UserID: promoter.ID + 1, Status: tc.status, AffiliateProfileID: &profile.ID,
 				Items: []orderdomain.OrderItem{{ProductID: 1, TotalPrice: money.FromDecimal(decimal.NewFromInt(100))}},
+			}
+			if err := db.Omit("Items").Create(order).Error; err != nil {
+				t.Fatalf("seed order: %v", err)
 			}
 			store := affiliategormstore.New(db)
 			settings := settingsapp.NewService(memorysettings.New())

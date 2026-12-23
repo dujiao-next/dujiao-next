@@ -192,6 +192,17 @@ func BuiltinRoleSeeds() []RoleSeed {
 			},
 			Immutable: true,
 		},
+		// 物理删除同时清除收款和退款记录，单独授权，避免现有客服、财务账号自动获得删除权限。
+		{
+			Role:     "order_cleanup",
+			Inherits: []string{"readonly_auditor"},
+			Policies: []Policy{
+				{Object: "/admin/orders", Action: "GET"},
+				{Object: "/admin/orders/:id", Action: "GET"},
+				{Object: "/admin/orders/batch-delete", Action: "POST"},
+			},
+			Immutable: true,
+		},
 		{
 			Role:     "finance",
 			Inherits: []string{"readonly_auditor"},

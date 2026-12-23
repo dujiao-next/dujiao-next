@@ -1,18 +1,133 @@
 package application
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	cardsecretcontract "github.com/dujiao-next/internal/modules/cardsecret/contract"
 	coupondomain "github.com/dujiao-next/internal/modules/coupon/domain"
+	memberlevelcontract "github.com/dujiao-next/internal/modules/memberlevel/contract"
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 
+	"github.com/dujiao-next/internal/cache"
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/logger"
+	"github.com/shopspring/decimal"
 )
+
+// DeleteOrdersPermanently 仅接受明确选择的主单。先锁定并复核整批，再在同一事务内释放占用和物理删除。
+func (s *OrderService) DeleteOrdersPermanently(targets []ordercontract.DeleteTarget) error {
+	if len(targets) == 0 || len(targets) > ordercontract.MaxDeleteOrders {
+		return ordercontract.ErrDeleteInvalid
+	}
+	selected := make(map[uint]ordercontract.DeleteTarget, len(targets))
+	ids := make([]uint, 0, len(targets))
+	for _, target := range targets {
+		_, duplicate := selected[target.ID]
+		if target.ID == 0 || duplicate || strings.TrimSpace(target.OrderNo) == "" || target.Status == "" || target.UpdatedAt.IsZero() {
+			return ordercontract.ErrDeleteInvalid
+		}
+		selected[target.ID] = target
+		ids = append(ids, target.ID)
+	}
+	err := s.orderStore.WithinTransaction(func(tx ordercontract.Transaction) error {
+		store := tx.OrderDeletion()
+		orders, err := store.LockOrders(ids)
+		if err != nil {
+			return err
+		}
+		if len(orders) != len(selected) {
+			return ordercontract.ErrDeleteChanged
+		}
+		// 支付回调先锁定主单，再更新收款。关闭订单的迟到收款不会更新主单状态和时间。
+		paymentCounts, err := tx.Orders().SuccessfulPaymentCounts(ids)
+		if err != nil {
+			return err
+		}
+		for _, order := range orders {
+			target, ok := selected[order.ID]
+			// PostgreSQL 时间戳精度为微秒，列表懒同步状态时可能返回纳秒。
+			if !ok || order.ParentID != nil || order.OrderNo != target.OrderNo || order.Status != target.Status ||
+				paymentCounts[order.ID] != target.SuccessfulPaymentCount ||
+				!order.UpdatedAt.Truncate(time.Microsecond).Equal(target.UpdatedAt.Truncate(time.Microsecond)) {
+				return ordercontract.ErrDeleteChanged
+			}
+		}
+		if err := s.releaseDeletedOrderResources(tx, orders); err != nil {
+			return err
+		}
+		scopes, err := store.Purge(orders)
+		if err != nil {
+			return err
+		}
+		if len(scopes) > 0 {
+			if s.resellerAccounting == nil {
+				return ErrOrderUpdateFailed
+			}
+			return s.resellerAccounting.RefreshAfterOrderDeletion(tx.ResellerAccounting(), scopes)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// 事务提交后才清缓存。缓存不可用时仍按删除成功返回，避免管理员重试已提交的批次。
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := cache.DelPattern(ctx, "dashboard:*"); err != nil {
+		logger.Warnw("order_delete_dashboard_cache_failed", "error", err)
+	}
+	return nil
+}
+
+func (s *OrderService) releaseDeletedOrderResources(tx ordercontract.Transaction, orders []orderdomain.Order) error {
+	var reserved []orderdomain.OrderItem
+	spending := make(map[uint]decimal.Decimal)
+	for i := range orders {
+		order := &orders[i]
+		if order.Status == constants.OrderStatusPendingPayment && order.PaidAt == nil {
+			// 拆单后库存占用归子单，钱包扣款始终归主单。已取消订单已经释放，不能再次返还。
+			if len(order.Children) == 0 {
+				reserved = append(reserved, order.Items...)
+			}
+			for _, child := range order.Children {
+				if child.DeletedAt == nil && child.Status == constants.OrderStatusPendingPayment {
+					reserved = append(reserved, child.Items...)
+				}
+			}
+			if _, err := ReleaseWalletBalance(s.walletService, tx, order, constants.WalletTxnTypeOrderRefund, "订单删除退回预占余额"); err != nil {
+				return err
+			}
+		}
+		// 仅冲减主单尚未退款的累计消费。已支付订单不再退钱，也不恢复已消耗的库存。
+		if order.UserID != 0 && order.PaidAt != nil {
+			net := order.TotalAmount.Decimal.Sub(order.RefundedAmount.Decimal).Round(2)
+			if net.IsPositive() {
+				spending[order.UserID] = spending[order.UserID].Add(net)
+			}
+		}
+	}
+	if len(reserved) > 0 {
+		if err := releaseManualStockByItems(tx.Products(), tx.ProductSKUs(), reserved); err != nil {
+			return err
+		}
+	}
+	userIDs := make([]uint, 0, len(spending))
+	for userID := range spending {
+		userIDs = append(userIDs, userID)
+	}
+	slices.Sort(userIDs)
+	for _, userID := range userIDs {
+		if err := tx.Orders().ApplyOrderRefund(userID, spending[userID]); err != nil && !errors.Is(err, memberlevelcontract.ErrUserNotFound) {
+			return err
+		}
+	}
+	return nil
+}
 
 // cancelOrderWithChildren 取消父订单并级联子订单
 func (s *OrderService) cancelOrderWithChildren(order *orderdomain.Order, rollbackCoupon bool) error {

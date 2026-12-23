@@ -3,6 +3,7 @@ import type {
   AdminCategory,
   AdminProduct,
   AdminFulfillment,
+  OrderDeletionTarget,
   AdminCardSecret,
   AdminCoupon,
   AdminMemberLevel,
@@ -458,6 +459,8 @@ export const adminAPI = {
   getDashboardInventoryAlerts: () => api.get('/admin/dashboard/inventory-alerts'),
   updatePassword: (data: { old_password: string; new_password: string }) => api.put('/admin/password', data),
   getOrders: (params?: Record<string, unknown>) => api.get('/admin/orders', { params }),
+  batchDeleteOrders: (orders: OrderDeletionTarget[], confirmation: string) =>
+    api.post('/admin/orders/batch-delete', { orders, confirmation }),
   getOrder: (id: number) => api.get(`/admin/orders/${id}`),
   updateOrderStatus: (id: number, data: { status: string }) => api.patch(`/admin/orders/${id}`, data),
   createFulfillment: (data: Partial<AdminFulfillment>) => api.post('/admin/fulfillments', data),

@@ -3,6 +3,7 @@ package gormstore
 import (
 	reconciliationcontract "github.com/dujiao-next/internal/modules/reconciliation/contract"
 	reconciliationdomain "github.com/dujiao-next/internal/modules/reconciliation/domain"
+	"github.com/dujiao-next/internal/persistence/gormutil"
 
 	"gorm.io/gorm"
 )
@@ -19,7 +20,21 @@ func (s *ItemStore) BatchCreate(items []reconciliationdomain.Item) error {
 	if len(items) == 0 {
 		return nil
 	}
-	return s.db.Create(&items).Error
+	// 上游查单可能耗时很长，写回时若本次对账的采购单已被删除，应当重新对账。
+	ids := make([]uint, len(items))
+	for i := range items {
+		ids[i] = items[i].ProcurementOrderID
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		found, err := gormutil.LockActiveIDs(tx, "procurement_orders", ids)
+		if err != nil {
+			return err
+		}
+		if len(found) != len(ids) {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Create(&items).Error
+	})
 }
 
 func (s *ItemStore) GetByID(id uint) (*reconciliationdomain.Item, error) {
@@ -31,7 +46,15 @@ func (s *ItemStore) GetByID(id uint) (*reconciliationdomain.Item, error) {
 }
 
 func (s *ItemStore) Update(item *reconciliationdomain.Item) error {
-	return s.db.Save(item).Error
+	if item == nil || item.ID == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	// 人工处理对账差异期间采购单可能已随订单删除，禁止重新插入历史差异。
+	result := s.db.Select("*").Where("id = ?", item.ID).Updates(item)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 func (s *ItemStore) ListByJobID(jobID uint, page, pageSize int) ([]reconciliationdomain.Item, int64, error) {

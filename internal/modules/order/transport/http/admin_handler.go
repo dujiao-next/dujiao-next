@@ -3,11 +3,13 @@ package orderhttp
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 
+	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 
 	coupondomain "github.com/dujiao-next/internal/modules/coupon/domain"
@@ -45,11 +47,13 @@ type OrderListFilter struct {
 	SortOrder      string
 }
 
-// OrderQuery 管理端订单查询与状态更新端口。
+// OrderQuery 管理端订单查询与操作端口。
 type OrderQuery interface {
+	ordercontract.PaymentCounter
 	ListOrdersForAdmin(filter OrderListFilter) ([]orderdomain.Order, int64, error)
 	GetOrderForAdmin(orderID uint) (*orderdomain.Order, error)
 	UpdateOrderStatus(orderID uint, status string) (*orderdomain.Order, error)
+	DeleteOrdersPermanently(input AdminOrderDeletion) error
 }
 
 // UserDirectory 用户目录端口。
@@ -121,8 +125,9 @@ func NewAdminHandler(
 // AdminOrderListItem 管理端订单列表返回
 type AdminOrderListItem struct {
 	orderdomain.Order
-	UserEmail       string `json:"user_email,omitempty"`
-	UserDisplayName string `json:"user_display_name,omitempty"`
+	SuccessfulPaymentCount int64  `json:"successful_payment_count"`
+	UserEmail              string `json:"user_email,omitempty"`
+	UserDisplayName        string `json:"user_display_name,omitempty"`
 }
 
 // AdminOrderPaymentItem 管理端订单详情中的支付项
@@ -188,8 +193,10 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 	pagination := response.BuildPagination(page, pageSize, total)
 	userMap := map[uint]userdomain.User{}
 	userIDs := make([]uint, 0, len(orders))
+	orderIDs := make([]uint, 0, len(orders))
 	seen := map[uint]struct{}{}
 	for _, order := range orders {
+		orderIDs = append(orderIDs, order.ID)
 		if order.UserID == 0 {
 			continue
 		}
@@ -210,6 +217,11 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 		}
 	}
 
+	paymentCounts, err := h.orders.SuccessfulPaymentCounts(orderIDs)
+	if err != nil {
+		ginutil.RespondError(c, response.CodeInternal, "error.order_fetch_failed", err)
+		return
+	}
 	items := make([]AdminOrderListItem, 0, len(orders))
 	for _, order := range orders {
 		var email, displayName string
@@ -218,9 +230,10 @@ func (h *AdminHandler) AdminListOrders(c *gin.Context) {
 			displayName = user.DisplayName
 		}
 		items = append(items, AdminOrderListItem{
-			Order:           order,
-			UserEmail:       email,
-			UserDisplayName: displayName,
+			Order:                  order,
+			SuccessfulPaymentCount: paymentCounts[order.ID],
+			UserEmail:              email,
+			UserDisplayName:        displayName,
 		})
 	}
 
@@ -410,6 +423,51 @@ func paymentDisplayChannelType(payment paymentdomain.Payment) string {
 		return ""
 	}
 	return strings.TrimSpace(fmt.Sprint(value))
+}
+
+type AdminOrderDeletion struct {
+	Orders    []ordercontract.DeleteTarget
+	AdminID   uint
+	Username  string
+	RequestID string
+}
+
+// AdminBatchDeleteOrders 单删和多选共用此入口。确认词绑定主单数量，不接受筛选条件或裸 ID。
+func (h *AdminHandler) AdminBatchDeleteOrders(c *gin.Context) {
+	adminID, ok := ginutil.GetAdminID(c)
+	if !ok {
+		return
+	}
+	if adminID == 0 {
+		ginutil.RespondError(c, response.CodeUnauthorized, "error.unauthorized", nil)
+		return
+	}
+	var req struct {
+		Orders       []ordercontract.DeleteTarget `json:"orders"`
+		Confirmation string                       `json:"confirmation"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.Orders) == 0 || len(req.Orders) > ordercontract.MaxDeleteOrders ||
+		req.Confirmation != fmt.Sprintf("DELETE %d", len(req.Orders)) {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.order_delete_invalid", nil)
+		return
+	}
+	err := h.orders.DeleteOrdersPermanently(AdminOrderDeletion{
+		Orders: req.Orders, AdminID: adminID,
+		Username: c.GetString("username"), RequestID: c.GetString("request_id"),
+	})
+	switch {
+	case err == nil:
+		response.Success(c, gin.H{"deleted_count": len(req.Orders)})
+	case errors.Is(err, ordercontract.ErrDeleteInvalid):
+		ginutil.RespondError(c, response.CodeBadRequest, "error.order_delete_invalid", nil)
+	case errors.Is(err, ordercontract.ErrDeleteChanged):
+		ginutil.RespondError(c, response.CodeBadRequest, "error.order_delete_changed", nil)
+	case errors.Is(err, ordercontract.ErrDeleteWithdrawal):
+		ginutil.RespondError(c, response.CodeBadRequest, "error.order_delete_withdrawal", nil)
+	default:
+		ginutil.RespondError(c, response.CodeInternal, "error.order_delete_failed", err)
+	}
 }
 
 // AdminUpdateOrderStatusRequest 管理端更新订单状态请求

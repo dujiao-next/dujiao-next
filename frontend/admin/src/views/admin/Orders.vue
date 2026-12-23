@@ -1,19 +1,22 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { AdminOrder, AdminOrderItem } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
-import { Copy } from 'lucide-vue-next'
+import { Copy, Minus, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import { useListRefresh, type ListFetchOptions } from '@/composables/useListRefresh'
+import { maxSelection, needsPaymentReview, useOrderDeletion } from '@/composables/useOrderDeletion'
+import { useAdminAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
 import {
   orderStatusClass,
@@ -22,6 +25,7 @@ import {
 import { formatDate, formatMoney, getLocalizedText, toRFC3339 } from '@/utils/format'
 import { formatSkuDisplayLabel } from '@/utils/sku'
 import OrderDetailDialog from './components/OrderDetailDialog.vue'
+import OrderDeleteDialog from './components/OrderDeleteDialog.vue'
 import OrderFulfillmentModal from './components/OrderFulfillmentModal.vue'
 import { adminUrl } from '@/utils/adminBase'
 
@@ -57,6 +61,7 @@ const selectedOrder = ref<AdminOrder | null>(null)
 const fulfillmentParentId = ref<number | null>(null)
 const maxRefundDays = ref(30)
 const route = useRoute()
+const auth = useAdminAuthStore()
 const { t, locale } = useI18n()
 const userDetailLink = (userId: number) => adminUrl(`/users/${userId}`)
 
@@ -90,7 +95,20 @@ const toQueryText = (value: unknown) => {
   return String(value).trim()
 }
 
-const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
+const {
+  canDelete, selected, review, deleting, pageSelection, otherPageCount, toggle, openReview, reset, reconcile, submit,
+} = useOrderDeletion(orders, () => fetchOrders(pagination.value.page))
+const selectionDisabled = computed(() => loading.value || refreshing.value || deleting.value)
+let requestVersion = 0
+watch(filters, () => {
+  reset()
+  // 筛选防抖期间旧列表不能继续勾选，迟到的响应也不能覆盖新结果。
+  requestVersion++
+  loading.value = true
+}, { flush: 'sync' })
+
+const fetchOrders = async (page = 1, options: ListFetchOptions = {}): Promise<void> => {
+  const version = ++requestVersion
   if (!options.preserveRows) loading.value = true
   try {
     const response = await adminAPI.getOrders({
@@ -106,18 +124,22 @@ const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
       created_to: toRFC3339(filters.createdTo),
       ...parseSortValue(normalizeFilterValue(filters.sortBy)),
     })
-    orders.value = response.data.data || []
+    if (version !== requestVersion) return
     pagination.value = response.data.pagination || pagination.value
+    const lastPage = Math.max(1, pagination.value.total_page)
+    if (page > lastPage) return await fetchOrders(lastPage)
+    orders.value = response.data.data || []
+    reconcile(orders.value)
     orders.value.forEach((order) => {
       statusEdits[order.id] = order.status
     })
   } catch (error) {
-    if (!options.preserveRows) {
+    if (version === requestVersion && !options.preserveRows) {
       orders.value = []
       pagination.value = { page: 1, page_size: pagination.value.page_size, total: 0, total_page: 0 }
     }
   } finally {
-    if (!options.preserveRows) loading.value = false
+    if (version === requestVersion) loading.value = false
   }
 }
 
@@ -153,7 +175,7 @@ const changePageSize = (size: number) => {
 }
 
 const canUpdateStatus = (order: AdminOrder) => {
-  if (!order) return false
+  if (!order || !auth.hasPermission(`PATCH:/admin/orders/${order.id}`)) return false
   return order.status !== 'completed' && order.status !== 'canceled' && order.status !== 'partially_refunded' && order.status !== 'refunded'
 }
 
@@ -172,7 +194,7 @@ const markCompleted = async (order: AdminOrder) => {
 }
 
 const canCreateFulfillment = (order: AdminOrder | null) => {
-  if (!order) return false
+  if (!order || !auth.hasPermission('POST:/admin/fulfillments')) return false
   if (order.fulfillment) return false
   if (order.parent_id == null && Array.isArray(order.children) && order.children.length > 0) return false
   if (Array.isArray(order.items) && order.items.length > 0 && !order.items.every((item: AdminOrderItem) => item.fulfillment_type === 'manual')) {
@@ -239,7 +261,7 @@ onMounted(() => {
   const initialUserId = toQueryText(route.query.user_id)
   filters.userId = initialUserId
 
-  fetchRefundConfig()
+  if (auth.hasPermission('GET:/admin/settings')) fetchRefundConfig()
   fetchOrders()
 
   const orderId = Number(route.query.order_id)
@@ -351,9 +373,36 @@ watch(
     </div>
 
     <div class="rounded-xl border border-border bg-card overflow-x-auto relative">
+      <div v-if="canDelete" class="flex min-h-14 flex-wrap items-center gap-2 border-b px-4 py-2">
+        <span v-if="!selected.size" class="text-xs text-muted-foreground">
+          {{ t('admin.orders.deletion.hint', { count: maxSelection }) }}
+        </span>
+        <template v-else>
+          <span class="text-sm font-medium" aria-live="polite">
+            {{ t('admin.orders.deletion.selected', { count: selected.size }) }}
+            <span v-if="otherPageCount" class="text-muted-foreground">
+              {{ t('admin.orders.deletion.otherPages', { count: otherPageCount }) }}
+            </span>
+          </span>
+          <Button size="sm" variant="ghost" :disabled="deleting" @click="reset">{{ t('admin.orders.deletion.clear') }}</Button>
+          <Button size="sm" class="ml-auto" variant="destructive" :disabled="selectionDisabled" @click="openReview()">
+            <Trash2 />
+            {{ t('admin.orders.deletion.batch') }}
+          </Button>
+        </template>
+      </div>
       <Table class="min-w-[880px]">
         <TableHeader class="bg-muted/40 text-xs uppercase text-muted-foreground">
           <TableRow>
+            <TableHead v-if="canDelete" class="w-10 pl-4 pr-0">
+              <Checkbox
+                :model-value="pageSelection" :disabled="selectionDisabled || !orders.length"
+                :aria-label="t('admin.orders.deletion.page')" :title="t('admin.orders.deletion.page')"
+                @update:model-value="toggle(orders, pageSelection !== true)"
+              >
+                <Minus v-if="pageSelection === 'indeterminate'" class="size-3.5" />
+              </Checkbox>
+            </TableHead>
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.id') }}</TableHead>
             <TableHead class="px-4 py-3 min-w-[140px]">{{ t('admin.orders.table.orderNo') }}</TableHead>
             <TableHead class="px-4 py-3 min-w-[140px]">{{ t('admin.orders.table.items') }}</TableHead>
@@ -363,19 +412,26 @@ watch(
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.status') }}</TableHead>
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.createdAt') }}</TableHead>
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.updatedAt') }}</TableHead>
-            <TableHead class="px-4 py-3 min-w-[140px] text-right sticky right-0 bg-muted/40 z-10">{{ t('admin.orders.table.action') }}</TableHead>
+            <TableHead class="px-4 py-3 min-w-40 text-right sm:sticky right-0 bg-muted z-10">{{ t('admin.orders.table.action') }}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody class="divide-y divide-border">
           <TableRow v-if="loading">
-            <TableCell :colspan="10" class="p-0">
-              <TableSkeleton :columns="10" :rows="5" />
+            <TableCell :colspan="canDelete ? 11 : 10" class="p-0">
+              <TableSkeleton :columns="canDelete ? 11 : 10" :rows="5" />
             </TableCell>
           </TableRow>
           <TableRow v-else-if="orders.length === 0">
-            <TableCell colspan="10" class="px-4 py-8 text-center text-muted-foreground">{{ t('admin.orders.empty') }}</TableCell>
+            <TableCell :colspan="canDelete ? 11 : 10" class="px-4 py-8 text-center text-muted-foreground">{{ t('admin.orders.empty') }}</TableCell>
           </TableRow>
-          <TableRow v-for="order in orders" :key="order.id" class="hover:bg-muted/30">
+          <TableRow v-for="order in loading ? [] : orders" :key="order.id" class="hover:bg-muted/30" :class="{ 'bg-muted/40': selected.has(order.id) }">
+            <TableCell v-if="canDelete" class="pl-4 pr-0">
+              <Checkbox
+                :model-value="selected.has(order.id)" :disabled="selectionDisabled"
+                :aria-label="t('admin.orders.deletion.select', { number: order.order_no })"
+                @update:model-value="toggle([order], $event === true)"
+              />
+            </TableCell>
             <TableCell class="px-4 py-3">
               <IdCell :value="order.id" />
             </TableCell>
@@ -412,15 +468,18 @@ watch(
               <div v-else class="break-all">{{ t('admin.orders.guestLabel') }}: {{ order.guest_email || '-' }}</div>
             </TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground hidden xl:table-cell">{{ order.client_ip || '-' }}</TableCell>
-            <TableCell class="px-4 py-3 font-mono text-xs text-foreground">{{ formatMoney(order.total_amount, order.currency) }}</TableCell>
+            <TableCell class="px-4 py-3 font-mono text-xs text-foreground whitespace-nowrap">{{ formatMoney(order.total_amount, order.currency) }}</TableCell>
             <TableCell class="px-4 py-3">
-              <span class="inline-flex rounded-full border px-2 py-0.5 text-xs" :class="statusClass(order.status)">
+              <span class="inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-xs" :class="statusClass(order.status)">
                 {{ statusLabel(order.status) }}
               </span>
+              <div v-if="canDelete && needsPaymentReview(order)" class="mt-1 whitespace-nowrap text-xs text-red-700 dark:text-red-400">
+                {{ t('admin.orders.deletion.checkPayment') }}
+              </div>
             </TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{{ formatDate(order.created_at) }}</TableCell>
             <TableCell class="px-4 py-3 text-xs text-muted-foreground whitespace-nowrap">{{ formatDate(order.updated_at) }}</TableCell>
-            <TableCell class="min-w-[140px] px-4 py-3 sticky right-0 bg-card z-10">
+            <TableCell class="min-w-40 px-4 py-3 sm:sticky right-0 bg-card z-10">
               <div class="flex flex-wrap items-center justify-end gap-1.5">
                 <Select v-if="canUpdateStatus(order)" v-model="statusEdits[order.id]">
                   <SelectTrigger class="h-7 w-[130px] text-xs">
@@ -444,11 +503,20 @@ watch(
                 <Button v-if="canCreateFulfillment(order)" size="xs" variant="secondary" @click="openFulfillment(order)">
                   {{ t('admin.orders.fulfillmentCreate') }}
                 </Button>
-                <Button v-if="order.status === 'delivered'" size="xs" variant="outline" @click="markCompleted(order)">
+                <Button v-if="order.status === 'delivered' && canUpdateStatus(order)" size="xs" variant="outline" @click="markCompleted(order)">
                   {{ t('admin.orders.markCompleted') }}
                 </Button>
                 <Button size="xs" variant="outline" @click="openDetail(order)">
                   {{ t('admin.orders.view') }}
+                </Button>
+                <Button
+                  v-if="canDelete" size="xs" variant="ghost"
+                  class="text-red-700 hover:bg-red-100 hover:text-red-800 dark:text-red-400 dark:hover:bg-red-950 dark:hover:text-red-300"
+                  :disabled="selectionDisabled" :title="t('admin.orders.deletion.confirm')"
+                  :aria-label="t('admin.orders.deletion.single', { number: order.order_no })"
+                  @click="openReview(order)"
+                >
+                  <Trash2 />
                 </Button>
               </div>
             </TableCell>
@@ -466,6 +534,12 @@ watch(
         @change-page-size="changePageSize"
       />
     </div>
+
+    <OrderDeleteDialog
+      v-if="canDelete && review.length"
+      :orders="review" :busy="deleting"
+      @cancel="review = []" @confirm="submit"
+    />
 
     <OrderDetailDialog
       :model-value="showDetail"
