@@ -3,6 +3,7 @@ package deletion
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"time"
 
@@ -11,6 +12,10 @@ import (
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	resellercontract "github.com/dujiao-next/internal/modules/reseller/contract"
+	resellerdomain "github.com/dujiao-next/internal/modules/reseller/domain"
+	"github.com/dujiao-next/internal/shared/jsonmap"
+	"github.com/dujiao-next/internal/shared/money"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -54,6 +59,7 @@ func (s *store) Purge(orders []orderdomain.Order) ([]resellercontract.LedgerScop
 	}
 	roots := make([]uint, 0, len(orders))
 	ids := make([]uint, 0, len(orders))
+	var unpaidIDs []uint
 	for _, order := range orders {
 		if order.ID == 0 || order.ParentID != nil {
 			return nil, ordercontract.ErrDeleteInvalid
@@ -63,15 +69,23 @@ func (s *store) Purge(orders []orderdomain.Order) ([]resellercontract.LedgerScop
 		for _, child := range order.Children {
 			ids = append(ids, child.ID)
 		}
+		if order.PaidAt == nil && (order.Status == constants.OrderStatusPendingPayment || order.Status == constants.OrderStatusCanceled) {
+			unpaidIDs = append(unpaidIDs, order.ID)
+			for _, child := range order.Children {
+				unpaidIDs = append(unpaidIDs, child.ID)
+			}
+		}
 	}
 
 	accounts := make(map[resellercontract.LedgerScope]struct{})
 	// 拆单后 ID 数可能大于批次上限，分块限制每条 SQL 的绑定参数数量。
-	for batch := range slices.Chunk(ids, 400) {
-		if err := s.lockEarnings(batch, accounts); err != nil {
+	for batch := range slices.Chunk(unpaidIDs, 400) {
+		if err := s.restoreUnpaidCoupons(batch); err != nil {
 			return nil, err
 		}
-		if err := s.restoreCouponCounts(batch); err != nil {
+	}
+	for batch := range slices.Chunk(ids, 400) {
+		if err := s.lockEarnings(batch, accounts); err != nil {
 			return nil, err
 		}
 		if err := s.removeDependencies(batch); err != nil {
@@ -109,9 +123,12 @@ func (s *store) Purge(orders []orderdomain.Order) ([]resellercontract.LedgerScop
 
 // 锁定佣金与分销流水再判断是否有在途提现，避免拆分提现时删掉仍在审核的金额。
 // 提现申请可能同时覆盖其他订单，不删除申请本身。
+// 利润提现后又退款的订单会留下负数流水，删除前结转为独立调整，避免抹掉分销商的欠款。
 func (s *store) lockEarnings(ids []uint, accounts map[resellercontract.LedgerScope]struct{}) error {
 	type earning struct {
+		OrderID           uint
 		ResellerID        uint
+		Amount            money.Amount
 		Currency          string
 		Status            string
 		WithdrawRequestID *uint
@@ -127,22 +144,53 @@ func (s *store) lockEarnings(ids []uint, accounts map[resellercontract.LedgerSco
 			return ordercontract.ErrDeleteWithdrawal
 		}
 	}
-	if err := s.db.Table("reseller_ledger_entries").Select("reseller_id, currency, status, withdraw_request_id").
+	if err := s.db.Table("reseller_ledger_entries").Select("order_id, reseller_id, amount, currency, status, withdraw_request_id").
 		Where("order_id IN ? AND deleted_at IS NULL", ids).Order("id").
 		Clauses(clause.Locking{Strength: "UPDATE"}).Find(&entries).Error; err != nil {
 		return err
 	}
+	type orderScope struct {
+		orderID uint
+		resellercontract.LedgerScope
+	}
+	balances := make(map[orderScope]decimal.Decimal)
+	var scopes []orderScope
 	for _, row := range entries {
-		if row.Status == "locked" {
+		if row.Status == resellerdomain.LedgerStatusLocked {
 			return ordercontract.ErrDeleteWithdrawal
 		}
-		accounts[resellercontract.LedgerScope{ResellerID: row.ResellerID, Currency: row.Currency}] = struct{}{}
+		scope := orderScope{row.OrderID, resellercontract.LedgerScope{ResellerID: row.ResellerID, Currency: row.Currency}}
+		accounts[scope.LedgerScope] = struct{}{}
+		if row.Status != resellerdomain.LedgerStatusAvailable && row.Status != resellerdomain.LedgerStatusPendingConfirm {
+			continue
+		}
+		if _, seen := balances[scope]; !seen {
+			scopes = append(scopes, scope)
+		}
+		balances[scope] = balances[scope].Add(row.Amount.Decimal)
+	}
+	for _, scope := range scopes {
+		debt := balances[scope].Round(2)
+		if !debt.IsNegative() {
+			continue
+		}
+		if err := s.db.Create(&resellerdomain.LedgerEntry{
+			ResellerID: scope.ResellerID, Currency: scope.Currency,
+			Type: resellerdomain.LedgerTypeManualAdjust, Status: resellerdomain.LedgerStatusAvailable,
+			Amount:         money.FromDecimal(debt),
+			IdempotencyKey: fmt.Sprintf("order_deleted_debt:%d:%s", scope.orderID, scope.Currency),
+			MetadataJSON:   jsonmap.JSON{"reason": "order_deleted_debt", "deleted_order_id": scope.orderID},
+			Remark:         "已删除订单的退款欠款结转",
+		}).Error; err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// 取消时已回退的使用记录有 deleted_at，只清行，不再重复扣减。
-func (s *store) restoreCouponCounts(ids []uint) error {
+// restoreUnpaidCoupons 只退回未付款订单占用的优惠券。已付款订单的次数和使用记录都保留，
+// 否则删除历史订单会让限次优惠券可以再次使用。取消时已回退的记录有 deleted_at，不再重复扣减。
+func (s *store) restoreUnpaidCoupons(ids []uint) error {
 	var rows []struct {
 		CouponID uint
 		Uses     int
@@ -156,7 +204,7 @@ func (s *store) restoreCouponCounts(ids []uint) error {
 			return err
 		}
 	}
-	return nil
+	return s.db.Exec("DELETE FROM coupon_usages WHERE order_id IN ?", ids).Error
 }
 
 func (s *store) removeDependencies(ids []uint) error {
@@ -195,7 +243,7 @@ func (s *store) removeDependencies(ids []uint) error {
 		"DELETE FROM wallet_transactions WHERE order_id IN ?",
 		"DELETE FROM payments WHERE order_id IN ?",
 		"DELETE FROM fulfillments WHERE order_id IN ?",
-		"DELETE FROM coupon_usages WHERE order_id IN ?",
+		"DELETE FROM coupon_usages WHERE order_id IN ? AND deleted_at IS NOT NULL",
 		"DELETE FROM order_items WHERE order_id IN ?",
 	} {
 		if err := s.db.Exec(statement, ids).Error; err != nil {
