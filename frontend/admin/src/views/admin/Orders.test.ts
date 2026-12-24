@@ -203,6 +203,24 @@ describe('permanent order deletion', () => {
     expect(byLabel('选择订单 DJ-2').getAttribute('aria-checked')).toBe('true')
   })
 
+  it('blocks paid orders that are not fully delivered but still selects the rest of the page', async () => {
+    const blocked = ['paid', 'fulfilling', 'partially_delivered'].map((status, i) => order(i + 10, status))
+    vi.mocked(adminAPI.getOrders).mockResolvedValue(page(1, [order(1), ...blocked, order(2, 'partially_refunded')]))
+    await mount()
+    for (const row of blocked) {
+      expect(byLabel(`选择订单 ${row.order_no}`).disabled).toBe(true)
+      expect(byLabel(`永久删除订单 ${row.order_no}`).disabled).toBe(true)
+      expect(byLabel(`永久删除订单 ${row.order_no}`).title).toContain('请先发货或退款')
+    }
+    byLabel('全选当前页').click()
+    await nextTick()
+    expect(root.textContent).toContain('已选 2 笔订单')
+    expect(byLabel('全选当前页').getAttribute('aria-checked')).toBe('true')
+    byLabel('全选当前页').click()
+    await nextTick()
+    expect(root.textContent).not.toContain('永久删除所选订单')
+  })
+
   it('never partially selects a page that would exceed the batch limit', () => {
     root = document.createElement('div')
     let deletion!: ReturnType<typeof useOrderDeletion>

@@ -463,6 +463,8 @@ func (h *AdminHandler) AdminBatchDeleteOrders(c *gin.Context) {
 		ginutil.RespondError(c, response.CodeBadRequest, "error.order_delete_invalid", nil)
 	case errors.Is(err, ordercontract.ErrDeleteChanged):
 		ginutil.RespondError(c, response.CodeBadRequest, "error.order_delete_changed", nil)
+	case errors.Is(err, ordercontract.ErrDeleteUndelivered):
+		ginutil.RespondError(c, response.CodeBadRequest, "error.order_delete_undelivered", nil)
 	case errors.Is(err, ordercontract.ErrDeleteWithdrawal):
 		ginutil.RespondError(c, response.CodeBadRequest, "error.order_delete_withdrawal", nil)
 	default:

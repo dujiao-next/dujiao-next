@@ -56,6 +56,11 @@ func (s *OrderService) DeleteOrdersPermanently(targets []ordercontract.DeleteTar
 				!order.UpdatedAt.Truncate(time.Microsecond).Equal(target.UpdatedAt.Truncate(time.Microsecond)) {
 				return ordercontract.ErrDeleteChanged
 			}
+			// 已收款但未交付完的订单必须先发货或退款，否则买家付了钱却查不到订单也收不到货。
+			switch order.Status {
+			case constants.OrderStatusPaid, constants.OrderStatusFulfilling, constants.OrderStatusPartiallyDelivered:
+				return ordercontract.ErrDeleteUndelivered
+			}
 		}
 		if err := s.releaseDeletedOrderResources(tx, orders); err != nil {
 			return err

@@ -21,6 +21,11 @@ export function needsPaymentReview(order: AdminOrder) {
   return count > 1 || (count > 0 && ['pending_payment', 'canceled'].includes(order.status))
 }
 
+// 已收款但未交付完的订单不能删除，与后端拦截规则一致。
+export function isDeletable(order: AdminOrder) {
+  return !['paid', 'fulfilling', 'partially_delivered'].includes(order.status)
+}
+
 function snapshot(order: AdminOrder): OrderDeletionRow {
   const { id, order_no, status, updated_at, total_amount, currency } = order
   const successful_payment_count = order.successful_payment_count ?? 0
@@ -41,8 +46,9 @@ export function useOrderDeletion(orders: Ref<AdminOrder[]>, reload: () => Promis
   const deleting = ref(false)
   const pageCount = computed(() => orders.value.filter(order => selected.has(order.id)).length)
   const otherPageCount = computed(() => selected.size - pageCount.value)
+  const pageDeletable = computed(() => orders.value.filter(isDeletable).length)
   const pageSelection = computed(() =>
-    pageCount.value === 0 ? false : pageCount.value === orders.value.length ? true : 'indeterminate')
+    pageCount.value === 0 ? false : pageCount.value === pageDeletable.value ? true : 'indeterminate')
 
   function toggle(rows: AdminOrder[], checked: boolean) {
     if (!canDelete.value || deleting.value || review.value.length) return
@@ -50,7 +56,7 @@ export function useOrderDeletion(orders: Ref<AdminOrder[]>, reload: () => Promis
       rows.forEach(row => selected.delete(row.id))
       return
     }
-    const additions = rows.filter(row => !selected.has(row.id))
+    const additions = rows.filter(row => isDeletable(row) && !selected.has(row.id))
     if (selected.size + additions.length > maxSelection) {
       notifyError(t('admin.orders.deletion.limit', { count: maxSelection }))
       return
@@ -59,7 +65,7 @@ export function useOrderDeletion(orders: Ref<AdminOrder[]>, reload: () => Promis
   }
 
   function openReview(single?: AdminOrder) {
-    if (!canDelete.value || deleting.value) return
+    if (!canDelete.value || deleting.value || (single && !isDeletable(single))) return
     review.value = single ? [snapshot(single)] : Array.from(selected.values())
   }
 
@@ -100,5 +106,5 @@ export function useOrderDeletion(orders: Ref<AdminOrder[]>, reload: () => Promis
     }
   }
 
-  return { canDelete, selected, review, deleting, pageSelection, otherPageCount, toggle, openReview, reset, reconcile, submit }
+  return { canDelete, selected, review, deleting, pageDeletable, pageSelection, otherPageCount, toggle, openReview, reset, reconcile, submit }
 }

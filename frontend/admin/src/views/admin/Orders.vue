@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import { useListRefresh, type ListFetchOptions } from '@/composables/useListRefresh'
-import { maxSelection, needsPaymentReview, useOrderDeletion } from '@/composables/useOrderDeletion'
+import { isDeletable, maxSelection, needsPaymentReview, useOrderDeletion } from '@/composables/useOrderDeletion'
 import { useAdminAuthStore } from '@/stores/auth'
 import { copyText } from '@/utils/clipboard'
 import {
@@ -96,7 +96,7 @@ const toQueryText = (value: unknown) => {
 }
 
 const {
-  canDelete, selected, review, deleting, pageSelection, otherPageCount, toggle, openReview, reset, reconcile, submit,
+  canDelete, selected, review, deleting, pageDeletable, pageSelection, otherPageCount, toggle, openReview, reset, reconcile, submit,
 } = useOrderDeletion(orders, () => fetchOrders(pagination.value.page))
 const selectionDisabled = computed(() => loading.value || refreshing.value || deleting.value)
 let requestVersion = 0
@@ -396,7 +396,7 @@ watch(
           <TableRow>
             <TableHead v-if="canDelete" class="w-10 pl-4 pr-0">
               <Checkbox
-                :model-value="pageSelection" :disabled="selectionDisabled || !orders.length"
+                :model-value="pageSelection" :disabled="selectionDisabled || !pageDeletable"
                 :aria-label="t('admin.orders.deletion.page')" :title="t('admin.orders.deletion.page')"
                 @update:model-value="toggle(orders, pageSelection !== true)"
               >
@@ -427,7 +427,8 @@ watch(
           <TableRow v-for="order in loading ? [] : orders" :key="order.id" class="hover:bg-muted/30" :class="{ 'bg-muted/40': selected.has(order.id) }">
             <TableCell v-if="canDelete" class="pl-4 pr-0">
               <Checkbox
-                :model-value="selected.has(order.id)" :disabled="selectionDisabled"
+                :model-value="selected.has(order.id)" :disabled="selectionDisabled || !isDeletable(order)"
+                :title="isDeletable(order) ? undefined : t('admin.orders.deletion.undelivered')"
                 :aria-label="t('admin.orders.deletion.select', { number: order.order_no })"
                 @update:model-value="toggle([order], $event === true)"
               />
@@ -512,7 +513,8 @@ watch(
                 <Button
                   v-if="canDelete" size="xs" variant="ghost"
                   class="text-red-700 hover:bg-red-100 hover:text-red-800 dark:text-red-400 dark:hover:bg-red-950 dark:hover:text-red-300"
-                  :disabled="selectionDisabled" :title="t('admin.orders.deletion.confirm')"
+                  :disabled="selectionDisabled || !isDeletable(order)"
+                  :title="t(isDeletable(order) ? 'admin.orders.deletion.confirm' : 'admin.orders.deletion.undelivered')"
                   :aria-label="t('admin.orders.deletion.single', { number: order.order_no })"
                   @click="openReview(order)"
                 >

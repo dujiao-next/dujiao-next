@@ -11,9 +11,10 @@ import (
 const MaxDeleteOrders = 500
 
 var (
-	ErrDeleteInvalid    = errors.New("invalid order deletion selection")
-	ErrDeleteChanged    = errors.New("order selection changed")
-	ErrDeleteWithdrawal = errors.New("order earnings are locked for withdrawal")
+	ErrDeleteInvalid     = errors.New("invalid order deletion selection")
+	ErrDeleteChanged     = errors.New("order selection changed")
+	ErrDeleteWithdrawal  = errors.New("order earnings are locked for withdrawal")
+	ErrDeleteUndelivered = errors.New("paid order is not fully delivered")
 )
 
 // DeleteTarget 是管理员确认时看到的主单快照。禁止按筛选条件直接删除。

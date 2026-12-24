@@ -294,7 +294,7 @@ func testOrderDeletion(t *testing.T, db *gorm.DB, c *container.Container, router
 	pending.UserID, pending.WalletPaidAmount = user.ID, amount(15)
 	canceled := newOrder("DELETE-0003", "canceled", nil)
 	canceled.GuestEmail = "cleanup-delete@example.test"
-	keep := newOrder("KEEP-0001", "paid", nil)
+	keep := newOrder("KEEP-0001", "completed", nil)
 	keep.UserID, keep.TotalAmount = user.ID, amount(35)
 	save(paid, pending, canceled, keep)
 	paidChild := newOrder("DELETE-0001-1", "completed", &paid.ID)
@@ -480,11 +480,22 @@ func testOrderDeletion(t *testing.T, db *gorm.DB, c *container.Container, router
 		}
 		require.NoError(t, db.CreateInBatches(&children, 50).Error)
 		confirmation := fmt.Sprintf("DELETE %d", size)
-		// 勾选后最后一笔发生付款，整批必须保留，重新确认后才允许删。
+		// 勾选后最后一笔发生付款，整批必须保留。
 		last := &roots[size-1]
 		require.NoError(t, db.Model(last).Updates(map[string]any{"status": "paid", "paid_at": now}).Error)
 		post(targets, confirmation, 400)
 		count("orders", "1=1", 2*size)
+		require.NoError(t, db.First(last, last.ID).Error)
+		// 已付款但未交付完时，即使重新确认也不能删除，整批保留。
+		for _, status := range []string{"paid", "fulfilling", "partially_delivered"} {
+			require.NoError(t, db.Model(last).Update("status", status).Error)
+			require.NoError(t, db.First(last, last.ID).Error)
+			targets[size-1] = deletionTarget(last)
+			require.ErrorIs(t, c.OrderService.DeleteOrdersPermanently(targets), ordercontract.ErrDeleteUndelivered)
+			post(targets, confirmation, 400)
+			count("orders", "1=1", 2*size)
+		}
+		require.NoError(t, db.Model(last).Update("status", "partially_refunded").Error)
 		require.NoError(t, db.First(last, last.ID).Error)
 		targets[size-1] = deletionTarget(last)
 
