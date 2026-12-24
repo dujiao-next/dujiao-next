@@ -9,9 +9,9 @@ import (
 	procurementcontract "github.com/dujiao-next/internal/modules/procurement/contract"
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
 	"github.com/dujiao-next/internal/modules/procurement/infrastructure/orderreader"
+	"github.com/dujiao-next/internal/persistence/gormutil"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type Store struct {
@@ -59,7 +59,7 @@ func (s *Store) first(query string, argument any) (*procurementdomain.Order, err
 }
 
 func (s *Store) Create(order *procurementdomain.Order) error {
-	return s.db.Omit(clause.Associations).Create(order).Error
+	return gormutil.CreateWithParent(s.db, "orders", order.LocalOrderID, order)
 }
 
 func (s *Store) UpdateStatus(id uint, fromStatus, toStatus string, updates map[string]interface{}) (bool, error) {

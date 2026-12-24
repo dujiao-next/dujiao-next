@@ -34,9 +34,16 @@ func (r *Store) Create(payment *paymentdomain.Payment) error {
 	return r.db.Create(payment).Error
 }
 
-// Update 更新支付记录
+// Update 仅更新仍存在的支付记录。回调可能早于订单删除读到旧快照，禁止 Save 回退为 INSERT。
 func (r *Store) Update(payment *paymentdomain.Payment) error {
-	return r.db.Save(payment).Error
+	if payment == nil || payment.ID == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	result := r.db.Select("*").Where("id = ? AND deleted_at IS NULL", payment.ID).Updates(payment)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 // GetByID 根据 ID 获取支付记录

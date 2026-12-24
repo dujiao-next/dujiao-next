@@ -20,6 +20,7 @@ import (
 // Store 是订单应用层所需的完整持久化端口。
 // 事务通过 WithinTransaction 暴露模块端口，不向应用层泄漏 ORM 连接。
 type Store interface {
+	PaymentCounter
 	Create(order *orderdomain.Order, items []orderdomain.OrderItem) error
 	GetByID(id uint) (*orderdomain.Order, error)
 	GetByIDs(ids []uint) ([]orderdomain.Order, error)
@@ -77,6 +78,7 @@ type ResellerOrderStore interface {
 // 每个方法只暴露相应领域端口，保证事务原子性同时隔离 GORM。
 type Transaction interface {
 	Orders() Store
+	OrderDeletion() DeletionStore
 	Products() productcontract.Repository
 	ProductSKUs() productcontract.SKURepository
 	CardSecrets() cardsecretcontract.Repository

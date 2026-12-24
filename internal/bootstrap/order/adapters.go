@@ -26,6 +26,7 @@ import (
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/logger"
+	auditlogapp "github.com/dujiao-next/internal/modules/auditlog/application"
 	captchaapp "github.com/dujiao-next/internal/modules/captcha/application"
 	captchahttp "github.com/dujiao-next/internal/modules/captcha/transport/http"
 	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
@@ -36,11 +37,29 @@ import (
 	settingsstorefront "github.com/dujiao-next/internal/modules/settings/schema/storefront"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	"github.com/dujiao-next/internal/queue"
+	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/money"
 )
 
 type orderAdminQueryAdapter struct {
+	ordercontract.PaymentCounter
 	orders *orderapp.OrderService
+	audit  *auditlogapp.AuthzService
+}
+
+func (a orderAdminQueryAdapter) DeleteOrdersPermanently(input ordertransport.AdminOrderDeletion) error {
+	if err := a.orders.DeleteOrdersPermanently(input.Orders); err != nil {
+		return err
+	}
+	// 仅记录操作者和数量，避免审计日志留存已删除订单的内容。
+	if err := a.audit.Record(auditlogapp.AuthzRecord{
+		OperatorAdminID: input.AdminID, OperatorUsername: input.Username, RequestID: input.RequestID,
+		Action: "order_batch_delete", Method: "POST", Object: "/admin/orders/batch-delete",
+		Detail: jsonmap.JSON{"deleted_count": len(input.Orders)},
+	}); err != nil {
+		logger.Warnw("order_batch_delete_audit_failed", "admin_id", input.AdminID, "deleted_count", len(input.Orders), "error", err)
+	}
+	return nil
 }
 
 func (a orderAdminQueryAdapter) ListOrdersForAdmin(filter ordertransport.OrderListFilter) ([]orderdomain.Order, int64, error) {

@@ -57,9 +57,13 @@ func TestStoreExcludesSoftDeletedAffiliateRows(t *testing.T) {
 		t.Fatalf("create user: %v", err)
 	}
 	profile := createTestProfile(t, store, user.ID, "AFFSTORE")
+	order := &orderdomain.Order{OrderNo: "AFF-STORE", Status: constants.OrderStatusPaid}
+	if err := db.Create(order).Error; err != nil {
+		t.Fatalf("create order: %v", err)
+	}
 	commission := &affiliatedomain.Commission{
 		AffiliateProfileID: profile.ID,
-		OrderID:            10,
+		OrderID:            order.ID,
 		CommissionType:     constants.AffiliateCommissionTypeOrder,
 		CommissionAmount:   money.FromDecimal(decimal.NewFromInt(12)),
 		Status:             constants.AffiliateCommissionStatusAvailable,

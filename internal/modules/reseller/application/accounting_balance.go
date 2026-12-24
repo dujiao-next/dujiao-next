@@ -12,6 +12,17 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// RefreshAfterOrderDeletion 在订单删除事务内，按剩余流水重算受影响的账户。
+func (s *AccountingLedgerService) RefreshAfterOrderDeletion(store resellercontract.BalanceAccountStore, scopes []resellercontract.LedgerScope) error {
+	now := time.Now()
+	for _, scope := range scopes {
+		if err := RefreshBalanceAccount(store, scope.ResellerID, scope.Currency, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RefreshBalanceAccount 按账务流水重算余额账户缓存。
 func RefreshBalanceAccount(store resellercontract.BalanceAccountStore, resellerID uint, currency string, now time.Time) error {
 	currency = strings.TrimSpace(currency)
