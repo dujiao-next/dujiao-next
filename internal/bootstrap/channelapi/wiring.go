@@ -210,6 +210,7 @@ func mapError(err error) error {
 		{orderapp.ErrProductMaxPurchaseExceeded, channeltransport.ErrProductMaxPurchaseExceeded},
 		{orderapp.ErrProductMinPurchaseNotMet, channeltransport.ErrProductMinPurchaseNotMet},
 		{orderapp.ErrProductNotAvailable, channeltransport.ErrProductNotAvailable},
+		{orderapp.ErrSupplyUnavailable, channeltransport.ErrManualStockInsufficient},
 		{orderapp.ErrManualStockInsufficient, channeltransport.ErrManualStockInsufficient},
 		{orderapp.ErrCardSecretInsufficient, channeltransport.ErrCardSecretInsufficient},
 		{orderapp.ErrOrderCurrencyMismatch, channeltransport.ErrOrderCurrencyMismatch},

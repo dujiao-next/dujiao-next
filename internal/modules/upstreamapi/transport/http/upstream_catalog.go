@@ -237,7 +237,7 @@ func (h *Handler) applyUpstreamStockToProducts(products []productdomain.Product)
 				sku.UpstreamStock = 0
 				continue
 			}
-			sku.UpstreamStock = mapping.UpstreamStock
+			sku.UpstreamStock = mapping.AvailableStock()
 		}
 	}
 }

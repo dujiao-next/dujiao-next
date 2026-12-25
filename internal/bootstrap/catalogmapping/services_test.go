@@ -12,7 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	cardsecretdomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
 	mappingdomain "github.com/dujiao-next/internal/modules/catalog/mapping/domain"
+	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 
 	siteconnectiondomain "github.com/dujiao-next/internal/modules/siteconnection/domain"
 
@@ -70,6 +73,7 @@ func TestNewRejectsNilMediaRecorder(t *testing.T) {
 }
 
 type failingSKUMappingRepo struct {
+	mappingcontract.StockControls
 	err error
 }
 
@@ -1340,4 +1344,50 @@ func TestBatchImportByCategoryFailsFastWhenRequiredCategoryTreeFails(t *testing.
 	if calls := atomic.LoadInt32(&productCalls); calls != 0 {
 		t.Fatalf("expected fail-fast without scanning upstream products, got %d ListProducts calls", calls)
 	}
+}
+
+func TestProtectedStockUsesLiveBalanceAndFilters(t *testing.T) {
+	var balance atomic.Value
+	balance.Store("15.00")
+	svc, db, link, cleanup := setupMappingWithUpstreamHandler(t, "file:guarded_stock?mode=memory&cache=shared", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "balance": balance.Load(), "currency": "CNY"})
+	})
+	defer cleanup()
+	if err := db.AutoMigrate(&orderdomain.Order{}, &orderdomain.OrderItem{}, &cardsecretdomain.Secret{}); err != nil {
+		t.Fatal(err)
+	}
+	var sku mappingdomain.SKUMapping
+	if err := db.First(&sku).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&sku).Update("upstream_price", 10).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SaveStock(link.ID, mappingcontract.StockSettings{SKU: sku.LocalSKUID, Budget: &mappingcontract.BudgetSettings{Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	products := productgormstore.NewProductStore(db)
+	check := func(status string, want int64) {
+		t.Helper()
+		_, count, err := products.List(productcontract.ListFilter{StockStatus: status, Page: 1, PageSize: 10})
+		if err != nil || count != want {
+			t.Fatalf("%s count=%d err=%v", status, count, err)
+		}
+	}
+	check("normal", 1)
+	check("unlimited", 0)
+	for _, amount := range []string{"9.99", "bad", "-1.00", "0.00"} {
+		balance.Store(amount)
+		if !errors.Is(svc.EnsureUpstreamStockForOrder(sku.LocalSKUID, 1), mappingcontract.ErrUpstreamStockInsufficient) {
+			t.Fatalf("unsafe balance accepted %s", amount)
+		}
+		check("low", 1)
+		check("normal", 0)
+	}
+	balance.Store("10.00")
+	if err := svc.EnsureUpstreamStockForOrder(sku.LocalSKUID, 1); err != nil {
+		t.Fatal(err)
+	}
+	check("normal", 1)
 }

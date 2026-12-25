@@ -208,3 +208,145 @@ func TestMappingStoreDeleteHidesMappingFromEveryReadPath(t *testing.T) {
 		t.Fatalf("ListUpstreamIDsByConnection after delete = ids %v err %v; want empty", ids, err)
 	}
 }
+
+func TestSharedSupplyReservations(t *testing.T) {
+	store, skus, db := setupMappingStoreTest(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(db.Exec("CREATE TABLE orders(id INTEGER PRIMARY KEY,status TEXT,updated_at DATETIME,deleted_at DATETIME)").Error)
+	must(db.Exec("CREATE TABLE order_items(id INTEGER PRIMARY KEY,order_id INTEGER,fulfillment_type TEXT,sku_id INTEGER,quantity INTEGER,supply_connection_id INTEGER DEFAULT 0,supply_unit_cost NUMERIC DEFAULT 0,deleted_at DATETIME)").Error)
+	conn := siteconnectiondomain.Connection{}
+	must(db.Create(&conn).Error)
+	product := createMappedProduct(t, db, "demo", "demo")
+	link := createMapping(t, store, conn.ID, product.ID, 1, "active", true)
+	for id, cost := range []int64{40, 70} {
+		must(skus.Create(&mappingdomain.SKUMapping{ProductMappingID: link.ID, LocalSKUID: uint(id + 1), UpstreamSKUID: uint(id + 1), UpstreamPrice: money.FromDecimal(decimal.NewFromInt(cost)), UpstreamStock: -1, UpstreamIsActive: true}))
+	}
+	get := func(id uint, n int) *mappingdomain.SKUMapping {
+		t.Helper()
+		m, err := skus.GetByLocalSKUID(id)
+		must(err)
+		if m == nil || m.AvailableStock() != n {
+			t.Fatalf("sku %d expected %d got %+v", id, n, m)
+		}
+		return m
+	}
+	m := get(1, -1)
+	m.UpstreamStock = 3
+	must(skus.Update(m))
+	cap, low := 4, 1
+	in := mappingcontract.StockSettings{SKU: 1, Remaining: &cap, LowStock: &low, Budget: &mappingcontract.BudgetSettings{Enabled: true, Floor: decimal.NewFromInt(65)}}
+	sample := mappingcontract.BalanceSample{Started: time.Now().UTC(), Amount: decimal.NewFromInt(100), Valid: true, Currency: "USD"}
+	save := func() error { return skus.SaveStock(link.ID, conn.ID, in, sample) }
+	if save() != mappingcontract.ErrStockConflict {
+		t.Fatal("cap exceeded upstream")
+	}
+	cap = 2
+	must(save())
+	old := get(1, 2)
+	get(2, 1)
+	reserve := func(id uint) error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("INSERT INTO orders VALUES(?,?,?,NULL)", id, constants.OrderStatusPendingPayment, time.Now()).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec("INSERT INTO order_items(id,order_id,sku_id,quantity) VALUES(?,?,?,1)", id, id, id).Error; err != nil {
+				return err
+			}
+			return NewSKUMappingStore(tx).Reserve(id, id, 1)
+		})
+	}
+	must(reserve(1))
+	if v := get(1, 1).StockView; v.Locked != 1 || !v.StockLow || !v.BalanceLow {
+		t.Fatalf("missing warnings %+v", v)
+	}
+	get(2, 0)
+	if reserve(2) != mappingcontract.ErrUpstreamStockInsufficient {
+		t.Fatal("overspent across SKUs")
+	}
+	status := func(s string) { must(db.Exec("UPDATE orders SET status=? WHERE id=1", s).Error) }
+	status(constants.OrderStatusCanceled)
+	get(1, 2)
+	get(2, 1)
+	status(constants.OrderStatusPendingPayment)
+	must(skus.Reserve(1, 1, 1))
+	status(constants.OrderStatusPaid)
+	must(skus.Consume(1, 1))
+	must(skus.Update(old))
+	if v := get(1, 1).StockView; v.Locked != 0 {
+		t.Fatal("paid counted twice")
+	}
+	get(2, 0)
+	in.Expected = &cap
+	in.Budget = nil
+	if save() != mappingcontract.ErrStockConflict {
+		t.Fatal("stale editor restored consumed stock")
+	}
+	status(constants.OrderStatusDelivered)
+	sample.Started = time.Now().UTC()
+	sample.Valid = false
+	must(skus.ObserveBalance(conn.ID, sample))
+	get(1, 0)
+	must(skus.ObserveBalance(conn.ID, mappingcontract.BalanceSample{Started: sample.Started.Add(-time.Second), Amount: decimal.NewFromInt(100), Valid: true}))
+	get(2, 0)
+
+	// A fresh observation after delivery releases the account. Two competing
+	// checkout transactions can now afford either SKU, never both.
+	sample.Started = time.Now().UTC()
+	sample.Valid = true
+	must(skus.ObserveBalance(conn.ID, sample))
+
+	must(db.Exec("DELETE FROM order_items").Error)
+	must(db.Exec("DELETE FROM orders").Error)
+	sqlDB, err := db.DB()
+	must(err)
+	sqlDB.SetMaxOpenConns(1)
+	results := make(chan error, 2)
+	for id := uint(1); id <= 2; id++ {
+		go func() { results <- reserve(id) }()
+	}
+	successes := 0
+	for range 2 {
+		if err := <-results; err == nil {
+			successes++
+		} else if err != mappingcontract.ErrUpstreamStockInsufficient {
+			t.Fatal(err)
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("expected one accepted checkout, got %d", successes)
+	}
+}
+
+func TestStockViewLimits(t *testing.T) {
+	now := time.Now()
+	stale := now.Add(-mappingdomain.BudgetMaxAge - time.Second)
+	m := mappingdomain.SKUMapping{UpstreamStock: -1, UpstreamIsActive: true, UpstreamPrice: money.FromDecimal(decimal.RequireFromString("0.10"))}
+	v := mappingdomain.StockView{BalanceEnabled: true, BalanceValid: true, CheckedAt: &now, Balance: decimal.RequireFromString("0.30")}
+	v.Calculate(m, 0, now)
+	if v.Available != 3 {
+		t.Fatal(v.Available)
+	}
+	v.CheckedAt = &stale
+	v.Calculate(m, 0, now)
+	if v.Available != 0 || !v.BalanceLow {
+		t.Fatal("stale balance must block")
+	}
+	v.BalanceEnabled = false
+	zero := 0
+	m.LocalRemaining = &zero
+	v.Calculate(m, 0, now)
+	if v.Available != 0 {
+		t.Fatal("zero must not mean unlimited")
+	}
+	m.LocalRemaining = nil
+	m.UpstreamStock = 2
+	v.Calculate(m, 1, now)
+	if v.Available != 1 {
+		t.Fatal("upstream hold ignored")
+	}
+}

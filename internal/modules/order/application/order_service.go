@@ -2,6 +2,7 @@ package application
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -610,6 +611,9 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 				}
 			}
 
+			if err := reserveSupply(tx, items); err != nil {
+				return err
+			}
 			if strings.TrimSpace(plan.Item.FulfillmentType) == constants.FulfillmentTypeAuto {
 				secretRepo := tx.CardSecrets()
 				rows, err := secretRepo.ListAvailableByProductForUpdate(plan.Item.ProductID, plan.Item.SKUID, plan.Item.Quantity)
@@ -709,6 +713,9 @@ func (s *OrderService) createOrder(input orderCreateParams) (*orderdomain.Order,
 				return nil, err
 			}
 		}
+		if errors.Is(err, ErrSupplyUnavailable) {
+			return nil, ErrSupplyUnavailable
+		}
 		if errors.Is(err, ErrCardSecretInsufficient) {
 			return nil, ErrCardSecretInsufficient
 		}
@@ -805,6 +812,17 @@ func validateGuestPassword(password string) error {
 	}
 	if len([]rune(password)) < guestPasswordMinLength {
 		return ErrGuestPasswordTooShort
+	}
+	return nil
+}
+
+func reserveSupply(tx ordercontract.Transaction, items []orderdomain.OrderItem) error {
+	for _, item := range items {
+		if item.FulfillmentType == constants.FulfillmentTypeUpstream {
+			if err := tx.ReserveUpstream(item.ID, item.SKUID, item.Quantity); err != nil {
+				return fmt.Errorf("%w: %w", ErrSupplyUnavailable, err)
+			}
+		}
 	}
 	return nil
 }

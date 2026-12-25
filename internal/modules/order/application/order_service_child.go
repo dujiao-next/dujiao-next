@@ -523,6 +523,9 @@ func ReopenCanceledOrderInTx(tx ordercontract.Transaction, order *orderdomain.Or
 			child.Status = constants.OrderStatusPendingPayment
 			child.CanceledAt = nil
 			child.UpdatedAt = now
+			if err := reserveSupply(tx, child.Items); err != nil {
+				return err
+			}
 			if err := reserveAutoSecretsByItems(secretRepo, child.ID, child.Items, now); err != nil {
 				return err
 			}
@@ -531,6 +534,9 @@ func ReopenCanceledOrderInTx(tx ordercontract.Transaction, order *orderdomain.Or
 			}
 		}
 	} else {
+		if err := reserveSupply(tx, order.Items); err != nil {
+			return err
+		}
 		if err := reserveAutoSecretsByItems(secretRepo, order.ID, order.Items, now); err != nil {
 			return err
 		}

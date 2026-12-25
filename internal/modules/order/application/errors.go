@@ -34,6 +34,7 @@ var (
 	ErrGuestPasswordTooShort      = errors.New("guest password too short")
 	ErrRefundRecordCreateFailed   = errors.New("refund record create failed")
 	ErrCardSecretInsufficient     = errors.New("card secret insufficient")
+	ErrSupplyUnavailable          = errors.New("upstream supply unavailable")
 	ErrManualStockInsufficient    = errors.New("manual stock insufficient")
 	ErrQueueUnavailable           = errors.New("queue unavailable")
 	ErrResellerProductNotListed   = productcontract.ErrResellerProductNotListed

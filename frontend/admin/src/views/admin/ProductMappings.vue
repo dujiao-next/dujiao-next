@@ -15,6 +15,7 @@ import { confirmAction } from '@/utils/confirm'
 import { notifyError, notifySuccess } from '@/utils/notify'
 import { getLocalizedText } from '@/utils/format'
 import { buildAdminCategoryPath, createAdminCategoryChildCountMap, createAdminCategoryMap, flattenAdminCategories, isAdminProductCategorySelectable } from '@/utils/category'
+import MappingStock from '@/components/MappingStock.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import { useListRefresh, type ListFetchOptions } from '@/composables/useListRefresh'
@@ -38,6 +39,15 @@ const syncingId = ref<number | null>(null)
 // Expand detail
 const expandedMappingId = ref<number | null>(null)
 const detailLoading = ref(false)
+
+async function reloadStock(id: number) {
+  try {
+    const res = await adminAPI.getProductMapping(id)
+    if (detailData.value?.mapping.id === id) detailData.value = res.data.data as unknown as MappingDetail
+  } catch {
+    notifyError(t('productMappings.stockGuard.reloadFailed'))
+  }
+}
 
 interface SkuMapping {
   local_sku_id: number
@@ -972,6 +982,14 @@ onMounted(() => { fetchConnections(); fetchCategories(); fetchMappings() })
                 </tbody>
               </table>
             </div>
+
+            <MappingStock
+              v-if="detailData?.mapping.id === mapping.id && detailData.sku_mappings?.length"
+              :mapping-id="mapping.id"
+              :rows="detailData.sku_mappings"
+              :skus="mapping.product?.skus as AdminProductSKU[] | undefined"
+              @saved="reloadStock(mapping.id)"
+            />
 
             <!-- Mapping metadata -->
             <div class="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">

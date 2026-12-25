@@ -235,7 +235,7 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		}
 		if fulfillmentType == constants.FulfillmentTypeUpstream && s.productMappingService != nil {
 			if err := s.productMappingService.EnsureUpstreamStockForOrder(sku.ID, item.Quantity); err != nil {
-				return nil, err
+				return nil, ErrSupplyUnavailable
 			}
 			// 库存检查可能触发实时同步并更新交付表单，重新读取以免用旧 schema 校验。
 			refreshed, err := s.productRepo.GetByID(strconv.FormatUint(uint64(product.ID), 10))

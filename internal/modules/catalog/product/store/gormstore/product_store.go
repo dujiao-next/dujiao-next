@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	mappingdomain "github.com/dujiao-next/internal/modules/catalog/mapping/domain"
+	mappingstore "github.com/dujiao-next/internal/modules/catalog/mapping/infrastructure/gormstore"
 	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 
@@ -106,7 +108,20 @@ func (r *ProductStore) List(filter productcontract.ListFilter) ([]productdomain.
 	}
 
 	stockStatus := strings.ToLower(strings.TrimSpace(filter.StockStatus))
-	query = applyStockStatusFilter(query, stockStatus, filter.LowStockThreshold)
+	if stockStatus == "low" || stockStatus == "normal" || stockStatus == "unlimited" {
+		controlled, matching, err := r.controlledStockProducts(stockStatus)
+		if err != nil {
+			return nil, 0, err
+		}
+		filterQuery := applyStockStatusFilter(r.db.Session(&gorm.Session{NewDB: true}), stockStatus, filter.LowStockThreshold)
+		if len(controlled) > 0 {
+			filterQuery = filterQuery.Where("products.id NOT IN ?", controlled)
+			if len(matching) > 0 {
+				filterQuery = r.db.Where(filterQuery).Or("products.id IN ?", matching)
+			}
+		}
+		query = query.Where(filterQuery)
+	}
 	if filter.HasWholesalePrices != nil {
 		expr := gormutil.JSONArrayLengthExpr(r.db, "wholesale_prices")
 		if *filter.HasWholesalePrices {
@@ -128,6 +143,49 @@ func (r *ProductStore) List(filter productcontract.ListFilter) ([]productdomain.
 	}
 
 	return products, total, nil
+}
+
+// Apply dynamic availability only to managed products. Keep the indexed SQL
+// filter for other products and filter before calculating the page count.
+func (r *ProductStore) controlledStockProducts(status string) ([]uint, []uint, error) {
+	var links []mappingdomain.Mapping
+	err := r.db.Table("product_mappings pm").Select("pm.id,pm.local_product_id").
+		Joins("JOIN site_connections c ON c.id=pm.connection_id AND c.deleted_at IS NULL").
+		Where("pm.deleted_at IS NULL AND (c.budget_enabled OR EXISTS (SELECT 1 FROM sku_mappings sm WHERE sm.product_mapping_id=pm.id AND sm.deleted_at IS NULL AND (sm.local_remaining IS NOT NULL OR sm.low_stock IS NOT NULL)))").Scan(&links).Error
+	if err != nil || len(links) == 0 {
+		return nil, nil, err
+	}
+	ids := make([]uint, 0, len(links))
+	for _, link := range links {
+		ids = append(ids, link.ID)
+	}
+	rows, err := mappingstore.NewSKUMappingStore(r.db).ListByProductMappingIDs(ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	byMapping := map[uint]string{}
+	for _, m := range rows {
+		if !m.UpstreamIsActive {
+			continue
+		}
+		if n := m.AvailableStock(); n == -1 {
+			byMapping[m.ProductMappingID] = "unlimited"
+		} else if n > 0 && byMapping[m.ProductMappingID] == "" {
+			byMapping[m.ProductMappingID] = "normal"
+		}
+	}
+	var controlled, matching []uint
+	for _, link := range links {
+		controlled = append(controlled, link.LocalProductID)
+		state := byMapping[link.ID]
+		if state == "" {
+			state = "low"
+		}
+		if state == status {
+			matching = append(matching, link.LocalProductID)
+		}
+	}
+	return controlled, matching, nil
 }
 
 func applyStockStatusFilter(query *gorm.DB, status string, lowStockThreshold int) *gorm.DB {

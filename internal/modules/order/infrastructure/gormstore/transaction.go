@@ -4,12 +4,12 @@ import (
 	"strings"
 	"time"
 
-	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
-
+	"github.com/dujiao-next/internal/constants"
 	affiliatecontract "github.com/dujiao-next/internal/modules/affiliate/contract"
 	affiliategormstore "github.com/dujiao-next/internal/modules/affiliate/infrastructure/gormstore"
 	cardsecretcontract "github.com/dujiao-next/internal/modules/cardsecret/contract"
 	cardsecretgormstore "github.com/dujiao-next/internal/modules/cardsecret/infrastructure/gormstore"
+	mappingstore "github.com/dujiao-next/internal/modules/catalog/mapping/infrastructure/gormstore"
 	productcontract "github.com/dujiao-next/internal/modules/catalog/product/contract"
 	productgormstore "github.com/dujiao-next/internal/modules/catalog/product/store/gormstore"
 	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
@@ -17,12 +17,11 @@ import (
 	fulfillmentcontract "github.com/dujiao-next/internal/modules/fulfillment/contract"
 	fulfillmentgormstore "github.com/dujiao-next/internal/modules/fulfillment/infrastructure/gormstore"
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
+	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	resellercontract "github.com/dujiao-next/internal/modules/reseller/contract"
 	resellergormstore "github.com/dujiao-next/internal/modules/reseller/infrastructure/gormstore"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	walletgormstore "github.com/dujiao-next/internal/modules/wallet/infrastructure/gormstore"
-
-	"github.com/dujiao-next/internal/constants"
 
 	"gorm.io/gorm"
 )
@@ -119,4 +118,12 @@ func (s *Store) WithinTransaction(fn func(ordercontract.Transaction) error) erro
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		return fn(useTransaction(tx, s.guestCredentialSecret))
 	})
+}
+
+func (tx transaction) ReserveUpstream(itemID, sku uint, qty int) error {
+	return mappingstore.NewSKUMappingStore(tx.db).Reserve(itemID, sku, qty)
+}
+
+func (tx transaction) ConsumeUpstream(sku uint, qty int) error {
+	return mappingstore.NewSKUMappingStore(tx.db).Consume(sku, qty)
 }
