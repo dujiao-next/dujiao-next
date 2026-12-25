@@ -254,3 +254,28 @@ func TestGetInventoryAlertItemsFallsBackToProductLevelWhenOnlyInactiveAutoSKUHas
 		t.Fatalf("fallback row alert type want low_stock_products got %s", rows[0].AlertType)
 	}
 }
+
+func TestUpstreamAlertUsesSellableQuantity(t *testing.T) {
+	p := productdomain.Product{ID: 1, SKUs: []productdomain.ProductSKU{{ID: 2, IsActive: true}}}
+	rows := []mappingdomain.SKUMapping{{LocalSKUID: 2, UpstreamStock: -1, UpstreamIsActive: true}}
+	check := func(n int) {
+		t.Helper()
+		got := collectUpstreamInventoryAlertRows(p, rows, 5)
+		if len(got) != n {
+			t.Fatalf("got %+v", got)
+		}
+		if n > 0 && (got[0].AvailableStock != 2 || got[0].BalanceLow != rows[0].StockView.BalanceLow) {
+			t.Fatalf("bad alert %+v", got)
+		}
+	}
+	check(0)
+	limit := 1
+	rows[0].LowStock = &limit
+	rows[0].StockView = &mappingdomain.StockView{Available: 2}
+	check(0)
+	limit = 2
+	check(1)
+	limit = 0
+	rows[0].StockView.BalanceLow = true
+	check(1)
+}

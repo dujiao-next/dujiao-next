@@ -10,6 +10,12 @@ import (
 
 // Connection 表示一个上游站点连接。
 type Connection struct {
+	BudgetEnabled      bool            `gorm:"->;not null;default:false" json:"-"`
+	BudgetBalance      decimal.Decimal `gorm:"->;type:decimal(20,2);not null;default:0" json:"-"`
+	BudgetFloor        decimal.Decimal `gorm:"->;type:decimal(20,2);not null;default:0" json:"-"`
+	BudgetCurrency     string          `gorm:"->;size:10" json:"-"`
+	BudgetCheckedAt    *time.Time      `gorm:"->" json:"-"`
+	BudgetValid        bool            `gorm:"->;not null;default:false" json:"-"`
 	ID                 uint            `gorm:"primarykey" json:"id"`
 	Name               string          `gorm:"type:varchar(100);not null" json:"name"`
 	BaseURL            string          `gorm:"type:varchar(500);not null" json:"base_url"`

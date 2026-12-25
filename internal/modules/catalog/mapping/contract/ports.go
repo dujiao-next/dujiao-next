@@ -9,6 +9,8 @@ import (
 	settingsintegration "github.com/dujiao-next/internal/modules/settings/schema/integration"
 	siteconnectiondomain "github.com/dujiao-next/internal/modules/siteconnection/domain"
 	"github.com/dujiao-next/internal/upstream"
+
+	"github.com/shopspring/decimal"
 )
 
 // ConnectionProvider 隔离连接读取与上游协议适配器构造。
@@ -31,4 +33,31 @@ type CategoryCreator interface {
 type SettingsProvider interface {
 	GetUpstreamSyncConfig(fallbackInterval string) (settingsintegration.UpstreamSyncConfig, error)
 	GetUpstreamSyncInterval(fallbackInterval string) (time.Duration, error)
+}
+
+type BalanceSample struct {
+	Amount   decimal.Decimal
+	Currency string
+	Started  time.Time
+	Valid    bool
+}
+
+type StockSettings struct {
+	SKU       uint            `json:"local_sku_id" binding:"required"`
+	Remaining *int            `json:"local_remaining" binding:"omitempty,min=0,max=2147483647"`
+	LowStock  *int            `json:"low_stock" binding:"omitempty,min=0,max=2147483647"`
+	Expected  *int            `json:"expected_remaining"`
+	Budget    *BudgetSettings `json:"budget"`
+}
+
+type StockControls interface {
+	SaveStock(mappingID, connectionID uint, settings StockSettings, sample BalanceSample) error
+	ObserveBalance(connectionID uint, sample BalanceSample) error
+}
+
+type BudgetSettings struct {
+	ExpectedEnabled bool            `json:"expected_enabled"`
+	ExpectedFloor   decimal.Decimal `json:"expected_floor"`
+	Enabled         bool            `json:"enabled"`
+	Floor           decimal.Decimal `json:"floor"`
 }

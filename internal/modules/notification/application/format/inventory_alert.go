@@ -143,6 +143,9 @@ func buildInventoryAlertSummary(locale string, rows []dashboard.InventoryAlertRo
 		skuText := buildInventoryAlertSKUSummary(row, locale)
 		fulfillmentLabel := notificationFulfillmentLabel(locale, row.FulfillmentType)
 		statusLabel := inventoryAlertStatusLabel(locale, row.AlertType)
+		if row.BalanceLow {
+			statusLabel += localizedNotificationText(locale, "，上游可用余额不足或不可用", "，上游可用餘額不足或無法取得", ", upstream balance low or unavailable")
+		}
 
 		line := fmt.Sprintf("%d. %s", idx+1, title)
 		if skuText != "" {

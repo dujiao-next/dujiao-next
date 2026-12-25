@@ -655,19 +655,19 @@ func (h *AdminProductHandler) applyUpstreamDisplayTypes(products []productdomain
 				continue
 			}
 
-			if sm.UpstreamStock == -1 {
+			if sm.AvailableStock() == -1 {
 				hasUnlimited = true
 			} else {
-				totalStock += int64(sm.UpstreamStock)
+				totalStock += int64(sm.AvailableStock())
 			}
 
 			if displayType == constants.FulfillmentTypeAuto {
-				sku.AutoStockAvailable = int64(sm.UpstreamStock)
-				if sm.UpstreamStock > 0 {
-					sku.AutoStockTotal = int64(sm.UpstreamStock)
+				sku.AutoStockAvailable = int64(sm.AvailableStock())
+				if sm.AvailableStock() > 0 {
+					sku.AutoStockTotal = int64(sm.AvailableStock())
 				}
 			} else {
-				sku.ManualStockTotal = sm.UpstreamStock
+				sku.ManualStockTotal = sm.AvailableStock()
 			}
 		}
 

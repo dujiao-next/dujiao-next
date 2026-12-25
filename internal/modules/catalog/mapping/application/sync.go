@@ -398,46 +398,30 @@ func (s *Service) SyncAllStock(cfg settingsintegration.UpstreamSyncConfig) error
 
 // EnsureUpstreamStockForOrder 下单前对上游履约 SKU 进行库存兜底校验。
 //
-// 语义（失败优先安全开放，避免上游抖动导致全站不能下单）：
-//   - 该 SKU 没有上游映射 → 视为非上游商品，返回 nil（不做任何事）
-//   - 本地缓存 upstream_stock == -1 → 上游无限库存，返回 nil
-//   - 本地缓存 upstream_stock >= requiredQty → 缓存充足，返回 nil
-//   - 否则触发实时同步上游单品，再读缓存：
-//     · 同步失败 → 返回 nil（容忍上游抖动，让缓存继续兜底）
-//     · 同步后仍 < requiredQty → 返回 mappingcontract.ErrUpstreamStockInsufficient
-//
-// 后台 "pre_order_stock_check_enabled" 关闭时整个方法直接返回 nil。
+// 库存不足时可按全局设置刷新上游，刷新失败则沿用缓存。
+// 本地库存及余额保护独立于刷新开关。启用余额保护后，实时查询失败时暂停下单。
 func (s *Service) EnsureUpstreamStockForOrder(localSKUID uint, requiredQty int) error {
 	if s == nil || s.skuMappings == nil || localSKUID == 0 || requiredQty <= 0 {
 		return nil
 	}
 
-	// 后台总开关
+	skuMapping, err := s.skuMappings.GetByLocalSKUID(localSKUID)
+	if err != nil {
+		return err
+	}
+	if skuMapping == nil {
+		return nil
+	}
+	// The global refresh toggle does not disable a merchant's explicit limits.
 	if s.settings != nil {
 		cfg, err := s.settings.GetUpstreamSyncConfig("")
 		if err == nil && !cfg.PreOrderStockCheckEnabled {
-			return nil
+			return s.checkSupply(skuMapping, requiredQty)
 		}
 	}
-
-	skuMapping, err := s.skuMappings.GetByLocalSKUID(localSKUID)
-	if err != nil {
-		// 查库失败不阻断下单
-		logger.Warnw("preorder_stock_check_sku_mapping_lookup_failed", "local_sku_id", localSKUID, "error", err)
-		return nil
+	if skuMapping.UpstreamStock < 0 || skuMapping.UpstreamStock >= requiredQty {
+		return s.checkSupply(skuMapping, requiredQty)
 	}
-	if skuMapping == nil {
-		// 没有上游映射 = 非上游商品
-		return nil
-	}
-	if skuMapping.UpstreamStock < 0 {
-		// 无限库存
-		return nil
-	}
-	if skuMapping.UpstreamStock >= requiredQty {
-		return nil
-	}
-
 	// 缓存库存不足 → 实时同步上游商品
 	if syncErr := s.SyncProduct(skuMapping.ProductMappingID); syncErr != nil {
 		// 上游抖动：fail-open，记录但不阻断下单
@@ -448,17 +432,17 @@ func (s *Service) EnsureUpstreamStockForOrder(localSKUID uint, requiredQty int) 
 			"cached_stock", skuMapping.UpstreamStock,
 			"error", syncErr,
 		)
-		return nil
+		return s.checkSupply(skuMapping, requiredQty)
 	}
 
 	// 重新读取最新缓存
 	refreshed, err := s.skuMappings.GetByLocalSKUID(localSKUID)
 	if err != nil || refreshed == nil {
 		logger.Warnw("preorder_stock_check_refresh_failed", "local_sku_id", localSKUID, "error", err)
-		return nil
+		return s.checkSupply(skuMapping, requiredQty)
 	}
 	if refreshed.UpstreamStock < 0 || refreshed.UpstreamStock >= requiredQty {
-		return nil
+		return s.checkSupply(refreshed, requiredQty)
 	}
 	return mappingcontract.ErrUpstreamStockInsufficient
 }
@@ -501,6 +485,11 @@ func (s *Service) SyncConnectionStock(connectionID uint, connMappings []mappingd
 		return fmt.Errorf("get adapter for connection %d: %w", connectionID, err)
 	}
 
+	if conn.BudgetEnabled {
+		if err := s.skuMappings.ObserveBalance(conn.ID, observe(adapter, conn.BudgetCurrency)); err != nil {
+			return err
+		}
+	}
 	// 读取上次同步时间用于增量同步
 	syncCtx := context.Background()
 	lastSyncKey := fmt.Sprintf("upstream:last_sync:%d", connectionID)

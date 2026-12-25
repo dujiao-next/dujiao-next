@@ -122,6 +122,7 @@ func mapTransportError(err error) error {
 		{paymentapp.ErrPaymentStatusInvalid, paymenttransport.ErrPaymentStatusInvalid},
 		{paymentapp.ErrPaymentAmountMismatch, paymenttransport.ErrPaymentAmountMismatch},
 		{orderapp.ErrCardSecretInsufficient, paymenttransport.ErrCardSecretInsufficient},
+		{orderapp.ErrSupplyUnavailable, paymenttransport.ErrManualStockInsufficient},
 		{orderapp.ErrManualStockInsufficient, paymenttransport.ErrManualStockInsufficient},
 		{paymentapp.ErrPaymentUnderpaidCredited, paymenttransport.ErrPaymentUnderpaidCredited},
 		{paymentapp.ErrPaymentCanceledOrderUnderpaid, paymenttransport.ErrPaymentCanceledOrderUnderpaid},
