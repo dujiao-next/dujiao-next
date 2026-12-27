@@ -540,7 +540,7 @@ func TestBatchImportByCategoryReusesListedProducts(t *testing.T) {
 	)
 	defer cleanup()
 
-	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 1, false, 1)
+	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 1, mappingapp.ImportOptions{CategoryID: 1})
 	if err != nil {
 		t.Fatalf("BatchImportByCategory returned error: %v", err)
 	}
@@ -597,7 +597,7 @@ func TestBatchImportByIDsScansListAndFallsBackForMissing(t *testing.T) {
 	}
 	ids = append(ids, missingID)
 
-	outcomes, err := svc.BatchImportUpstreamProducts(mapping.ConnectionID, ids, 1, false)
+	outcomes, err := svc.BatchImportUpstreamProducts(mapping.ConnectionID, ids, mappingapp.ImportOptions{CategoryID: 1})
 	if err != nil {
 		t.Fatalf("BatchImportUpstreamProducts returned error: %v", err)
 	}
@@ -1108,7 +1108,7 @@ func TestBatchImportByCategoryUsesServerFilterWhenSupported(t *testing.T) {
 	defer cleanup()
 	svc.SetCategoryCreator(categoryapp.NewService(categorygormstore.NewCategoryStore(db)))
 
-	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, true, 0)
+	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, mappingapp.ImportOptions{AutoCreateCategory: true})
 	if err != nil {
 		t.Fatalf("BatchImportByCategory returned error: %v", err)
 	}
@@ -1187,7 +1187,7 @@ func TestBatchImportByCategoryFallsBackWhenServerFilterUnsupported(t *testing.T)
 	)
 	defer cleanup()
 
-	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, false, 1)
+	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, mappingapp.ImportOptions{CategoryID: 1})
 	if err != nil {
 		t.Fatalf("BatchImportByCategory returned error: %v", err)
 	}
@@ -1240,7 +1240,7 @@ func TestBatchImportByCategoryUncategorizedNeverSendsCategoryQuery(t *testing.T)
 	)
 	defer cleanup()
 
-	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 0, false, 1)
+	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 0, mappingapp.ImportOptions{CategoryID: 1})
 	if err != nil {
 		t.Fatalf("BatchImportByCategory returned error: %v", err)
 	}
@@ -1305,7 +1305,7 @@ func TestBatchImportByCategoryStillFiltersLocallyWhenUpstreamIgnoresFilter(t *te
 	)
 	defer cleanup()
 
-	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, false, 1)
+	result, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, mappingapp.ImportOptions{CategoryID: 1})
 	if err != nil {
 		t.Fatalf("BatchImportByCategory returned error: %v", err)
 	}
@@ -1334,7 +1334,7 @@ func TestBatchImportByCategoryFailsFastWhenRequiredCategoryTreeFails(t *testing.
 	)
 	defer cleanup()
 
-	if _, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, true, 0); err == nil {
+	if _, err := svc.BatchImportByCategory(mapping.ConnectionID, 9, mappingapp.ImportOptions{AutoCreateCategory: true}); err == nil {
 		t.Fatal("expected error when autoCreateCategory requires categories and ListCategories fails")
 	}
 	if calls := atomic.LoadInt32(&productCalls); calls != 0 {

@@ -69,13 +69,12 @@ type BatchUpstreamProductImportOutcome struct {
 }
 
 // BatchImportUpstreamProducts 批量按 ID 导入上游商品。
-// 当 autoCreateCategory 为 true 且未指定本地分类时，会一次性预拉取上游分类列表，
+// 当开启自动创建分类且未指定本地分类时，会一次性预拉取上游分类列表，
 // 避免逐个商品都触发一次 ListCategories（N+1）。
 func (s *Service) BatchImportUpstreamProducts(
 	connectionID uint,
 	upstreamProductIDs []uint,
-	categoryID uint,
-	autoCreateCategory bool,
+	opts ImportOptions,
 ) ([]BatchUpstreamProductImportOutcome, error) {
 	if len(upstreamProductIDs) == 0 {
 		return nil, nil
@@ -102,7 +101,7 @@ func (s *Service) BatchImportUpstreamProducts(
 	if err != nil {
 		return nil, err
 	}
-	needCatMap := (autoCreateCategory && categoryID == 0) || len(conn.CategoryMarkups) > 0
+	needCatMap := (opts.AutoCreateCategory && opts.CategoryID == 0) || len(conn.CategoryMarkups) > 0
 	var catMap map[uint]upstream.UpstreamCategory
 	if needCatMap {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -135,10 +134,10 @@ func (s *Service) BatchImportUpstreamProducts(
 		if p, ok := scanned[id]; ok {
 			if importErr = s.ensureNoMapping(connectionID, id); importErr == nil {
 				product := p
-				mapping, importErr = s.importUpstreamProductData(connectionID, conn, adapter, &product, categoryID, "", autoCreateCategory, catMap)
+				mapping, importErr = s.importUpstreamProductData(connectionID, conn, adapter, &product, "", opts, catMap)
 			}
 		} else {
-			mapping, importErr = s.importUpstreamProduct(connectionID, id, categoryID, "", autoCreateCategory, catMap)
+			mapping, importErr = s.importUpstreamProduct(connectionID, id, "", opts, catMap)
 		}
 		outcomes = append(outcomes, BatchUpstreamProductImportOutcome{
 			UpstreamProductID: id,
@@ -165,8 +164,7 @@ type BatchImportByCategoryResult struct {
 func (s *Service) BatchImportByCategory(
 	connectionID uint,
 	upstreamCategoryID uint,
-	autoCreateCategory bool,
-	localCategoryID uint,
+	opts ImportOptions,
 ) (*BatchImportByCategoryResult, error) {
 	release, err := acquireBatchImportLock(connectionID)
 	if err != nil {
@@ -187,17 +185,16 @@ func (s *Service) BatchImportByCategory(
 	}
 
 	// 上游「未分类」商品没有分类可供自动创建，必须由管理员指定本地分类
-	if autoCreateCategory && localCategoryID == 0 && upstreamCategoryID == 0 {
+	if opts.AutoCreateCategory && opts.CategoryID == 0 && upstreamCategoryID == 0 {
 		return nil, mappingcontract.ErrUpstreamProductNoCategory
 	}
 
 	// 确定本地分类 ID
-	categoryID := localCategoryID
 	categoryName := ""
 
 	// 分类树既用于判断是否支持服务端按分类过滤，也用于自动建分类与分类加价算价；
 	// 当 upstreamCategoryID > 0 时先拉一次并复用结果，避免后续重复请求。
-	needCatMap := (autoCreateCategory && categoryID == 0) || len(conn.CategoryMarkups) > 0
+	needCatMap := (opts.AutoCreateCategory && opts.CategoryID == 0) || len(conn.CategoryMarkups) > 0
 	var (
 		catResult *upstream.CategoryListResult
 		catErr    error
@@ -255,12 +252,12 @@ func (s *Service) BatchImportByCategory(
 		}
 	}
 
-	if autoCreateCategory && categoryID == 0 {
+	if opts.AutoCreateCategory && opts.CategoryID == 0 {
 		cat, createErr := s.findOrCreateCategoryFromUpstream(upstreamCategoryID, catMap)
 		if createErr != nil {
 			return nil, fmt.Errorf("auto create category: %w", createErr)
 		}
-		categoryID = cat.ID
+		opts.CategoryID = cat.ID
 		if nameMap, ok := cat.NameJSON["zh-CN"]; ok {
 			if n, ok := nameMap.(string); ok {
 				categoryName = n
@@ -272,14 +269,14 @@ func (s *Service) BatchImportByCategory(
 	// 直接复用，避免每个商品再发一次 GetProduct 触发上游限流。
 	result := &BatchImportByCategoryResult{
 		Total:        len(targetProducts),
-		CategoryID:   categoryID,
+		CategoryID:   opts.CategoryID,
 		CategoryName: categoryName,
 	}
 	for i := range targetProducts {
 		p := &targetProducts[i]
 		importErr := s.ensureNoMapping(connectionID, p.ID)
 		if importErr == nil {
-			_, importErr = s.importUpstreamProductData(connectionID, conn, adapter, p, categoryID, "", autoCreateCategory, catMap)
+			_, importErr = s.importUpstreamProductData(connectionID, conn, adapter, p, "", opts, catMap)
 		}
 		if importErr == nil {
 			result.SuccessCount++

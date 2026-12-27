@@ -21,8 +21,8 @@ type ProductMappingService interface {
 	List(filter mappingcontract.ListFilter) ([]mappingdomain.Mapping, int64, error)
 	GetByID(id uint) (*mappingdomain.Mapping, error)
 	GetSKUMappings(mappingID uint) ([]mappingdomain.SKUMapping, error)
-	ImportUpstreamProductWithAutoCategory(connectionID, upstreamProductID, categoryID uint, slug string, autoCreateCategory bool) (*mappingdomain.Mapping, error)
-	BatchImportUpstreamProducts(connectionID uint, upstreamProductIDs []uint, categoryID uint, autoCreateCategory bool) ([]mappingapp.BatchUpstreamProductImportOutcome, error)
+	ImportUpstreamProductWithAutoCategory(connectionID, upstreamProductID uint, slug string, opts mappingapp.ImportOptions) (*mappingdomain.Mapping, error)
+	BatchImportUpstreamProducts(connectionID uint, upstreamProductIDs []uint, opts mappingapp.ImportOptions) ([]mappingapp.BatchUpstreamProductImportOutcome, error)
 	SyncProduct(mappingID uint) error
 	SetActive(id uint, active bool) error
 	Delete(id uint) error
@@ -30,7 +30,7 @@ type ProductMappingService interface {
 	GetMappedUpstreamIDs(connectionID uint) ([]uint, error)
 	ListUpstreamCategories(connectionID uint) ([]upstream.UpstreamCategory, bool, error)
 	ListUpstreamCategoryCounts(ctx context.Context, connectionID uint) (map[uint]int, int, error)
-	BatchImportByCategory(connectionID, upstreamCategoryID uint, autoCreateCategory bool, localCategoryID uint) (*mappingapp.BatchImportByCategoryResult, error)
+	BatchImportByCategory(connectionID, upstreamCategoryID uint, opts mappingapp.ImportOptions) (*mappingapp.BatchImportByCategoryResult, error)
 }
 
 // AdminHandler 处理后台商品映射管理请求。
@@ -125,6 +125,7 @@ type ImportUpstreamProductRequest struct {
 	CategoryID         uint   `json:"category_id"`
 	Slug               string `json:"slug"`
 	AutoCreateCategory bool   `json:"auto_create_category"`
+	PurchaseType       string `json:"purchase_type" binding:"omitempty,oneof=member guest"`
 }
 
 // ImportUpstreamProduct 导入上游商品
@@ -138,9 +139,8 @@ func (h *AdminHandler) ImportUpstreamProduct(c *gin.Context) {
 	mapping, err := h.service.ImportUpstreamProductWithAutoCategory(
 		req.ConnectionID,
 		req.UpstreamProductID,
-		req.CategoryID,
 		req.Slug,
-		req.AutoCreateCategory,
+		mappingapp.ImportOptions{CategoryID: req.CategoryID, AutoCreateCategory: req.AutoCreateCategory, PurchaseType: req.PurchaseType},
 	)
 	if err != nil {
 		if errors.Is(err, mappingcontract.ErrMappingAlreadyExists) {
@@ -180,6 +180,7 @@ type BatchImportUpstreamProductRequest struct {
 	UpstreamProductIDs []uint `json:"upstream_product_ids" binding:"required,min=1"`
 	CategoryID         uint   `json:"category_id"`
 	AutoCreateCategory bool   `json:"auto_create_category"`
+	PurchaseType       string `json:"purchase_type" binding:"omitempty,oneof=member guest"`
 }
 
 // BatchImportUpstreamProductResult 单个商品导入结果
@@ -200,8 +201,7 @@ func (h *AdminHandler) BatchImportUpstreamProducts(c *gin.Context) {
 	outcomes, err := h.service.BatchImportUpstreamProducts(
 		req.ConnectionID,
 		req.UpstreamProductIDs,
-		req.CategoryID,
-		req.AutoCreateCategory,
+		mappingapp.ImportOptions{CategoryID: req.CategoryID, AutoCreateCategory: req.AutoCreateCategory, PurchaseType: req.PurchaseType},
 	)
 	if err != nil {
 		if errors.Is(err, siteconnectioncontract.ErrNotFound) {
@@ -455,10 +455,11 @@ func (h *AdminHandler) ListUpstreamCategoryCounts(c *gin.Context) {
 
 // BatchImportByCategoryRequest 按分类批量导入请求
 type BatchImportByCategoryRequest struct {
-	ConnectionID       uint `json:"connection_id" binding:"required"`
-	UpstreamCategoryID uint `json:"upstream_category_id"` // 0 表示上游「未分类」商品
-	AutoCreateCategory bool `json:"auto_create_category"`
-	LocalCategoryID    uint `json:"local_category_id"`
+	ConnectionID       uint   `json:"connection_id" binding:"required"`
+	UpstreamCategoryID uint   `json:"upstream_category_id"` // 0 表示上游「未分类」商品
+	AutoCreateCategory bool   `json:"auto_create_category"`
+	LocalCategoryID    uint   `json:"local_category_id"`
+	PurchaseType       string `json:"purchase_type" binding:"omitempty,oneof=member guest"`
 }
 
 // BatchImportByCategory 按上游分类批量导入
@@ -472,8 +473,7 @@ func (h *AdminHandler) BatchImportByCategory(c *gin.Context) {
 	result, err := h.service.BatchImportByCategory(
 		req.ConnectionID,
 		req.UpstreamCategoryID,
-		req.AutoCreateCategory,
-		req.LocalCategoryID,
+		mappingapp.ImportOptions{CategoryID: req.LocalCategoryID, AutoCreateCategory: req.AutoCreateCategory, PurchaseType: req.PurchaseType},
 	)
 	if err != nil {
 		if errors.Is(err, siteconnectioncontract.ErrNotFound) {

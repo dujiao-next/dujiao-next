@@ -86,6 +86,7 @@ const detailData = ref<MappingDetail | null>(null)
 const showImportModal = ref(false)
 const importConnectionId = ref('')
 const importCategoryId = ref('__none__')
+const importPurchaseType = ref<'member' | 'guest'>('member')
 const upstreamProducts = ref<UpstreamProduct[]>([])
 const mappedUpstreamIds = ref<Set<number>>(new Set())
 const loadingUpstream = ref(false)
@@ -426,6 +427,7 @@ const getSkuStockClass = (product: UpstreamProduct) => {
 const openImportModal = () => {
   importConnectionId.value = ''
   importCategoryId.value = '__none__'
+  importPurchaseType.value = 'member'
   upstreamProducts.value = []
   upstreamTotal.value = 0
   upstreamPage.value = 1
@@ -616,6 +618,7 @@ const handleImportCategory = async (catId: number) => {
       upstream_category_id: catId,
       auto_create_category: autoCreateCategory.value,
       local_category_id: localCatId || undefined,
+      purchase_type: importPurchaseType.value,
     })
     const data = res.data.data as { total: number; success_count: number; category_name?: string } | null
     const total = data?.total || 0
@@ -662,6 +665,13 @@ const handleBatchImport = async () => {
     notifyError(t(inCategoryView ? 'productMappings.import.selectCategoryFirst' : 'productMappings.import.selectCategoryRequired'))
     return
   }
+  // 所有分批请求和逐条回退使用点击导入时的同一组选项。
+  const importOptions = {
+    connection_id: Number(importConnectionId.value),
+    category_id: categoryId || undefined,
+    auto_create_category: autoCreate,
+    purchase_type: importPurchaseType.value,
+  }
   importing.value = true
   importProgress.value = { done: 0, total: ids.length, success: 0 }
   const allResults: { upstream_product_id: number; success: boolean; error?: string }[] = []
@@ -673,10 +683,8 @@ const handleBatchImport = async () => {
       const batchIds = ids.slice(i, i + BATCH_SIZE)
       try {
         const res = await adminAPI.batchImportUpstreamProducts({
-          connection_id: Number(importConnectionId.value),
+          ...importOptions,
           upstream_product_ids: batchIds,
-          category_id: categoryId || undefined,
-          auto_create_category: autoCreate,
         })
         const result = res.data.data as { results?: typeof allResults; success_count?: number } | null
         const batchResults = result?.results || []
@@ -687,7 +695,7 @@ const handleBatchImport = async () => {
           // 后端不支持批量接口，逐条导入
           for (const id of batchIds) {
             try {
-              await adminAPI.importUpstreamProduct({ connection_id: Number(importConnectionId.value), upstream_product_id: id, category_id: categoryId || undefined, auto_create_category: autoCreate })
+              await adminAPI.importUpstreamProduct({ ...importOptions, upstream_product_id: id })
               allResults.push({ upstream_product_id: id, success: true }); successCount++
             } catch (singleErr: any) {
               allResults.push({ upstream_product_id: id, success: false, error: singleErr?.response?.data?.message || singleErr?.message })
@@ -1032,13 +1040,13 @@ onMounted(() => { fetchConnections(); fetchCategories(); fetchMappings() })
             </div>
           </div>
 
-          <!-- Category options: auto-create + local category selector -->
-          <div v-if="importConnectionId" class="flex shrink-0 flex-col gap-4 lg:flex-row lg:items-end">
-            <div v-if="importViewMode === 'category' && upstreamCategoriesSupported" class="flex items-center gap-2">
+          <!-- 本次导入的分类和购买身份 -->
+          <div v-if="importConnectionId" class="flex shrink-0 flex-wrap items-end gap-3 sm:gap-4">
+            <div v-if="importViewMode === 'category' && upstreamCategoriesSupported" class="flex w-full items-center gap-2 lg:w-auto lg:pb-2">
               <Switch id="auto-create-cat" v-model="autoCreateCategory" />
               <Label for="auto-create-cat" class="text-xs font-medium text-muted-foreground cursor-pointer">{{ t('productMappings.import.autoCreateCategory') }}</Label>
             </div>
-            <div v-if="!autoCreateCategory || importViewMode === 'flat'" class="min-w-[200px] flex-1">
+            <div v-if="!autoCreateCategory || importViewMode === 'flat'" class="min-w-0 flex-1">
               <label class="mb-1.5 block text-xs font-medium text-muted-foreground">{{ t('productMappings.import.category') }}</label>
               <Select v-model="importCategoryId">
                 <SelectTrigger class="h-9 w-full"><SelectValue :placeholder="t('productMappings.import.categoryPlaceholder')" /></SelectTrigger>
@@ -1053,6 +1061,16 @@ onMounted(() => { fetchConnections(); fetchCategories(); fetchMappings() })
                   >
                     {{ item.depth > 0 ? getCategoryOptionName(item.category) : getCategoryOptionLabel(item.category) }}
                   </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="w-32 sm:w-44">
+              <Label for="import-purchase-type" class="mb-1.5 block text-xs font-medium text-muted-foreground">{{ t('admin.products.form.purchaseType') }}</Label>
+              <Select v-model="importPurchaseType" :disabled="importing || categoryImporting">
+                <SelectTrigger id="import-purchase-type" class="h-9 w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="member">{{ t('admin.products.purchaseType.member') }}</SelectItem>
+                  <SelectItem value="guest">{{ t('admin.products.purchaseType.guest') }}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

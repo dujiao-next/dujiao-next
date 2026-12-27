@@ -44,14 +44,21 @@ func (s *Service) pickImportSlug(upstreamSlug string, connectionID, upstreamProd
 	return fmt.Sprintf("upstream-%d-%d-%d", connectionID, upstreamProductID, time.Now().UnixMilli()), nil
 }
 
+// ImportOptions 只作用于本次新建的本地商品，未指定购买身份时沿用会员购买。
+type ImportOptions struct {
+	CategoryID         uint
+	AutoCreateCategory bool
+	PurchaseType       string
+}
+
 // ImportUpstreamProduct 从上游导入商品（克隆为本地商品 + 建立映射）
 func (s *Service) ImportUpstreamProduct(connectionID uint, upstreamProductID uint, categoryID uint, slug string) (*mappingdomain.Mapping, error) {
-	return s.importUpstreamProduct(connectionID, upstreamProductID, categoryID, slug, false, nil)
+	return s.importUpstreamProduct(connectionID, upstreamProductID, slug, ImportOptions{CategoryID: categoryID}, nil)
 }
 
 // ImportUpstreamProductWithAutoCategory 从上游导入商品，并按上游分类自动创建/匹配本地分类。
-func (s *Service) ImportUpstreamProductWithAutoCategory(connectionID uint, upstreamProductID uint, categoryID uint, slug string, autoCreateCategory bool) (*mappingdomain.Mapping, error) {
-	return s.importUpstreamProduct(connectionID, upstreamProductID, categoryID, slug, autoCreateCategory, nil)
+func (s *Service) ImportUpstreamProductWithAutoCategory(connectionID, upstreamProductID uint, slug string, opts ImportOptions) (*mappingdomain.Mapping, error) {
+	return s.importUpstreamProduct(connectionID, upstreamProductID, slug, opts, nil)
 }
 
 // ensureNoMapping 导入前确认该上游商品还没有映射。
@@ -68,7 +75,7 @@ func (s *Service) ensureNoMapping(connectionID, upstreamProductID uint) error {
 
 // importUpstreamProduct 内部导入实现（按 ID 拉取上游商品）。catMap 可由批量入口预先注入
 // 以避免 N+1 的上游 ListCategories 调用；为 nil 时在需要时单次拉取。
-func (s *Service) importUpstreamProduct(connectionID uint, upstreamProductID uint, categoryID uint, slug string, autoCreateCategory bool, catMap map[uint]upstream.UpstreamCategory) (*mappingdomain.Mapping, error) {
+func (s *Service) importUpstreamProduct(connectionID, upstreamProductID uint, slug string, opts ImportOptions, catMap map[uint]upstream.UpstreamCategory) (*mappingdomain.Mapping, error) {
 	// 检查是否已存在映射
 	if err := s.ensureNoMapping(connectionID, upstreamProductID); err != nil {
 		return nil, err
@@ -109,18 +116,23 @@ func (s *Service) importUpstreamProduct(connectionID uint, upstreamProductID uin
 		return nil, mappingcontract.ErrUpstreamProductNotFound
 	}
 
-	return s.importUpstreamProductData(connectionID, conn, adapter, upProduct, categoryID, slug, autoCreateCategory, catMap)
+	return s.importUpstreamProductData(connectionID, conn, adapter, upProduct, slug, opts, catMap)
 }
 
 // importUpstreamProductData 用已经拿到的上游商品数据完成导入。
 // 按分类批量导入时商品列表里已经是完整商品（含 SKU、内容、图片），走这里可以省掉
 // 每个商品一次 GetProduct —— 上游默认 60 次/分钟，逐商品请求会让大批量导入半路被限流。
 // 调用方负责确认映射尚不存在，且传入的商品必须处于上架状态。
-func (s *Service) importUpstreamProductData(connectionID uint, conn *siteconnectiondomain.Connection, adapter upstream.Adapter, upProduct *upstream.UpstreamProduct, categoryID uint, slug string, autoCreateCategory bool, catMap map[uint]upstream.UpstreamCategory) (*mappingdomain.Mapping, error) {
+func (s *Service) importUpstreamProductData(connectionID uint, conn *siteconnectiondomain.Connection, adapter upstream.Adapter, upProduct *upstream.UpstreamProduct, slug string, opts ImportOptions, catMap map[uint]upstream.UpstreamCategory) (*mappingdomain.Mapping, error) {
+	purchaseType := productdomain.NormalizePurchaseType(opts.PurchaseType)
+	if purchaseType == "" {
+		return nil, productcontract.ErrProductPurchaseInvalid
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if autoCreateCategory && categoryID == 0 && upProduct.CategoryID > 0 {
+	categoryID := opts.CategoryID
+	if opts.AutoCreateCategory && categoryID == 0 && upProduct.CategoryID > 0 {
 		if catMap == nil {
 			fetched, fetchErr := s.fetchUpstreamCategoryMap(ctx, adapter)
 			if fetchErr != nil {
@@ -136,7 +148,7 @@ func (s *Service) importUpstreamProductData(connectionID uint, conn *siteconnect
 	}
 	// 自动创建分类依赖上游分类；上游商品本身没有分类时无法推断，
 	// 若继续导入会得到无分类（无法上架）的商品，所以让这一条失败并提示手动指定。
-	if autoCreateCategory && categoryID == 0 && upProduct.CategoryID == 0 {
+	if opts.AutoCreateCategory && categoryID == 0 && upProduct.CategoryID == 0 {
 		return nil, mappingcontract.ErrUpstreamProductNoCategory
 	}
 	if err := productdomain.ValidateCategoryAssignment(s.categories, categoryID, 0, productcontract.ErrProductCategoryInvalid); err != nil {
@@ -223,7 +235,7 @@ func (s *Service) importUpstreamProductData(connectionID uint, conn *siteconnect
 		WholesalePrices:      productdomain.WholesalePriceTiers{},
 		Images:               jsonslice.Strings(localImages),
 		Tags:                 jsonslice.Strings(upProduct.Tags),
-		PurchaseType:         constants.ProductPurchaseMember,
+		PurchaseType:         purchaseType,
 		FulfillmentType:      fulfillmentType,
 		ManualStockTotal:     0,
 		IsMapped:             true,

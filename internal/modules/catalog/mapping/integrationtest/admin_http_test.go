@@ -206,6 +206,9 @@ func TestBatchImportUpstreamProductsAutoCreatesCategory(t *testing.T) {
 	if imported.CategoryID == 0 {
 		t.Fatalf("expected imported product to be assigned to auto-created category")
 	}
+	if imported.PurchaseType != constants.ProductPurchaseMember {
+		t.Fatalf("expected default member purchase, got %q", imported.PurchaseType)
+	}
 	if imported.MinPurchaseQuantity != minQuantity || imported.MaxPurchaseQuantity != maxQuantity {
 		t.Fatalf("purchase limits not imported: min=%d max=%d", imported.MinPurchaseQuantity, imported.MaxPurchaseQuantity)
 	}
@@ -221,6 +224,56 @@ func TestBatchImportUpstreamProductsAutoCreatesCategory(t *testing.T) {
 	// 导入的对接商品默认不参与返利，不能悄悄跟随全站比例。
 	if imported.AffiliateRatePercent == nil || !imported.AffiliateRatePercent.IsZero() {
 		t.Fatalf("expected imported product affiliate rate 0, got %+v", imported.AffiliateRatePercent)
+	}
+}
+
+func TestImportPurchaseType(t *testing.T) {
+	h, db, connID, cleanup := setupAdminHandlerTest(t, func(w http.ResponseWriter, r *http.Request) {
+		var id uint
+		if _, err := fmt.Sscanf(r.URL.Path, "/api/v1/upstream/products/%d", &id); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true, "product": upstream.UpstreamProduct{
+				ID: id, Title: jsonmap.JSON{"zh-CN": "商品"}, PriceAmount: "10.00", IsActive: true,
+			},
+		})
+	})
+	defer cleanup()
+	local := categorydomain.Category{Slug: "local", NameJSON: jsonmap.JSON{"zh-CN": "本地"}, IsActive: true}
+	if err := db.Create(&local).Error; err != nil {
+		t.Fatal(err)
+	}
+	call := func(handler gin.HandlerFunc, fields string) int {
+		body := fmt.Sprintf(`{"connection_id":%d,"category_id":%d,%s}`, connID, local.ID, fields)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		handler(c)
+		var resp struct {
+			StatusCode int `json:"status_code"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode response: %v, body=%s", err, w.Body.String())
+		}
+		return resp.StatusCode
+	}
+	if code := call(h.BatchImportUpstreamProducts, `"upstream_product_ids":[101,102],"purchase_type":"invalid"`); code != http.StatusBadRequest {
+		t.Fatalf("expected invalid purchase type to be rejected, got %d", code)
+	}
+	call(h.BatchImportUpstreamProducts, `"upstream_product_ids":[101,102],"purchase_type":"guest"`)
+	call(h.ImportUpstreamProduct, `"upstream_product_id":103,"purchase_type":"guest"`)
+	call(h.BatchImportUpstreamProducts, `"upstream_product_ids":[101,102],"purchase_type":"member"`)
+	var products []productdomain.Product
+	if err := db.Find(&products).Error; err != nil || len(products) != 3 {
+		t.Fatalf("expected 3 imported products, got %d, err=%v", len(products), err)
+	}
+	for _, p := range products {
+		if p.PurchaseType != constants.ProductPurchaseGuest || p.IsActive {
+			t.Fatalf("expected inactive guest product, got type=%q active=%v", p.PurchaseType, p.IsActive)
+		}
 	}
 }
 
@@ -442,7 +495,7 @@ func TestBatchImportByCategoryUncategorizedGroup(t *testing.T) {
 		if err := db.Create(&local).Error; err != nil {
 			t.Fatalf("create category failed: %v", err)
 		}
-		w := call(h, fmt.Sprintf(`{"connection_id":%d,"upstream_category_id":0,"local_category_id":%d}`, connID, local.ID))
+		w := call(h, fmt.Sprintf(`{"connection_id":%d,"upstream_category_id":0,"local_category_id":%d,"purchase_type":"guest"}`, connID, local.ID))
 		if w.Code != http.StatusOK {
 			t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
 		}
@@ -452,6 +505,9 @@ func TestBatchImportByCategoryUncategorizedGroup(t *testing.T) {
 		}
 		if p.CategoryID != local.ID {
 			t.Fatalf("expected category %d, got %d", local.ID, p.CategoryID)
+		}
+		if p.PurchaseType != constants.ProductPurchaseGuest {
+			t.Fatalf("expected guest purchase for category import, got %q", p.PurchaseType)
 		}
 	})
 }
