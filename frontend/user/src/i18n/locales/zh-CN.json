@@ -124,6 +124,9 @@
     "label": "购买流程进度"
   },
   "footer": {
+    "telegram": "Telegram",
+    "whatsapp": "WhatsApp",
+    "guide": "充值教程",
     "description": "专业的在线工作室，为您提供优质的产品和服务。",
     "quickLinks": "快速链接",
     "contact": "联系我们",
@@ -263,6 +266,9 @@
     "addedToCart": "已加入购物车"
   },
   "bottomNav": {
+    "support": "客服",
+    "lookup": "查单",
+    "orders": "订单",
     "home": "首页",
     "products": "商品",
     "cart": "购物车",
@@ -1740,6 +1746,8 @@
     "authClear": "清除已保存信息"
   },
   "productDetail": {
+    "beforePurchase": "购买须知",
+    "readDetails": "查看完整说明",
     "description": "商品描述",
     "details": "详细信息",
     "quantity": "购买数量",

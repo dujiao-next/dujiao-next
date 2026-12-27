@@ -106,7 +106,7 @@
 
     <section class="relative z-10 py-12">
       <div class="container mx-auto px-4">
-        <div class="mb-6 flex items-end justify-between gap-4">
+        <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 class="theme-section-heading text-[1.7rem]">{{ t('home.latest.title') }}</h2>
             <p class="mt-1 text-sm text-muted-foreground">{{ t('home.latest.description') }}</p>

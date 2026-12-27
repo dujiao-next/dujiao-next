@@ -74,7 +74,8 @@
                   v-if="productImage"
                   :src="productImage"
                   :alt="productTitle"
-                  class="w-full h-full object-cover"
+                  class="w-full h-full"
+                  :class="classic ? 'object-contain bg-muted' : 'object-cover'"
                 />
                 <div v-else class="w-full h-full flex items-center justify-center bg-muted">
                   <ImageIcon class="w-7 h-7 text-muted-foreground" :stroke-width="1.5" />
@@ -87,12 +88,12 @@
                   class="text-sm md:text-[15px] font-semibold text-foreground line-clamp-2 leading-snug cursor-pointer hover:underline decoration-gray-300 dark:decoration-gray-600 underline-offset-2"
                   @click="goToDetail"
                 >
-                  {{ productTitle }}
+                  {{ heading.title }}
                 </h3>
 
                 <div class="mt-1.5 flex flex-wrap items-center gap-1">
                   <Badge :variant="product.fulfillment_type === 'auto' ? 'info' : 'neutral'" size="xs">
-                    {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+                    {{ heading.delivery || getFulfillmentTypeLabel(product.fulfillment_type) }}
                   </Badge>
                   <Badge :variant="getStockBadgeVariant(product.stock_status)" size="xs">
                     {{ getStockStatusLabel(product) }}
@@ -103,6 +104,7 @@
                   <Badge v-if="showSelectedSkuMemberBadge" variant="warning" size="xs">
                     {{ t('products.memberPriceTag') }}
                   </Badge>
+                  <Badge v-for="tag in heading.tags" :key="tag" variant="neutral" size="xs">{{ tag }}</Badge>
                 </div>
 
                 <!-- Price -->
@@ -168,7 +170,9 @@
             <div class="h-px bg-border -mx-4 md:-mx-5 mb-4" />
 
             <!-- Product description -->
-            <p v-if="productDescription" class="mb-4 text-xs leading-relaxed text-muted-foreground line-clamp-3">
+            <PurchaseNotice v-if="classic" class="mb-4" :description="productDescription"
+              :content="getLocalizedText(product.content)" @details="goToDetail" />
+            <p v-else-if="productDescription" class="mb-4 text-xs leading-relaxed text-muted-foreground line-clamp-3">
               {{ productDescription }}
             </p>
 
@@ -340,6 +344,8 @@ import { getFirstImageUrl, getImageUrl } from '../utils/image'
 import { normalizeSkuId, buildSkuDisplayText } from '../utils/sku'
 import { normalizeAutoStock, resolveSkuAvailableStock, resolveSkuStockDisplay, type PublicStockDisplay } from '../utils/publicStock'
 import { useLocalized, useProductLabels } from '../composables/useProduct'
+import { catalogPrice, productHeading } from '../utils/catalogPresentation'
+import PurchaseNotice from './product/PurchaseNotice.vue'
 import { toast } from '../composables/useToast'
 import { X, Image as ImageIcon, Tag, Minus, Plus, ShoppingCart } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
@@ -348,6 +354,7 @@ import { Badge } from '@/components/ui/badge'
 const props = defineProps<{
   product: any
   visible: boolean
+  classic?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -356,14 +363,18 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const appStore = useAppStore()
 const cartStore = useCartStore()
 const buyNowStore = useBuyNowStore()
 const userAuthStore = useUserAuthStore()
 const userProfileStore = useUserProfileStore()
 
-const { getLocalizedText, siteCurrency, formatPrice } = useLocalized()
+const { getLocalizedText, siteCurrency, formatPrice: basePrice } = useLocalized()
+const formatPrice = (amount: unknown, currency: string) => {
+  const formatted = basePrice(amount, currency)
+  return props.classic ? catalogPrice(formatted, locale.value) : formatted
+}
 const {
   getFulfillmentTypeLabel,
   getStockBadgeVariant,
@@ -385,6 +396,9 @@ const quantity = ref(1)
 const purchaseWarning = ref('')
 
 const productTitle = computed(() => getLocalizedText(props.product?.title))
+const heading = computed(() => props.classic
+  ? productHeading(productTitle.value, props.product?.tags, props.product?.fulfillment_type)
+  : { title: productTitle.value, tags: [], delivery: undefined })
 const productDescription = computed(() => getLocalizedText(props.product?.description))
 
 const formatPromotionRule = (rule: any) => {

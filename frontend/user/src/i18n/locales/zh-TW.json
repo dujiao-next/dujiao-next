@@ -124,6 +124,9 @@
     "label": "購買流程進度"
   },
   "footer": {
+    "telegram": "Telegram",
+    "whatsapp": "WhatsApp",
+    "guide": "儲值教學",
     "description": "專業的線上工作室，為您提供優質的產品和服務。",
     "quickLinks": "快速連結",
     "contact": "聯絡我們",
@@ -217,6 +220,8 @@
     "quickBuy": "購買"
   },
   "productDetail": {
+    "beforePurchase": "購買須知",
+    "readDetails": "查看完整說明",
     "description": "商品描述",
     "details": "詳細資訊",
     "quantity": "購買數量",
@@ -316,6 +321,9 @@
     "addedToCart": "已加入購物車"
   },
   "bottomNav": {
+    "support": "客服",
+    "lookup": "查單",
+    "orders": "訂單",
     "home": "首頁",
     "products": "商品",
     "cart": "購物車",

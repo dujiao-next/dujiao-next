@@ -17,25 +17,25 @@
       >
         <template v-if="hasImage">
           <img :src="displayImageSrc" alt="" aria-hidden="true" loading="lazy" decoding="async" class="absolute inset-0 h-full w-full scale-150 object-cover opacity-60 blur-lg saturate-150" />
-          <img :src="displayImageSrc" :alt="title" loading="lazy" decoding="async" class="pcard-tile relative h-9 w-9 rounded-lg object-cover md:h-10 md:w-10" @error="handleImageError" />
+          <img :src="displayImageSrc" alt="" loading="lazy" decoding="async" class="pcard-tile relative max-h-[85%] max-w-[85%] rounded-lg object-contain" @error="handleImageError" />
         </template>
         <span v-else aria-hidden="true" class="text-xl font-extrabold text-[hsl(var(--h)_55%_38%)] dark:text-[hsl(var(--h)_55%_76%)]">{{ monogram }}</span>
       </div>
       <div class="min-w-0">
         <h3 class="flex items-center gap-2 text-sm font-semibold leading-snug md:text-[15px]">
-          <span class="line-clamp-2 md:line-clamp-1">{{ title }}</span>
+          <span class="break-words" :title="title">{{ heading.title }}</span>
           <span v-if="flag" class="pcard-flag shrink-0 max-md:hidden" :class="flag.class">{{ flag.label }}</span>
         </h3>
         <!-- 小屏没有独立的列，交付方式和库存并到标题下面 -->
         <p v-if="description" class="mt-0.5 truncate text-[13px] text-muted-foreground max-md:hidden">{{ description }}</p>
-        <p class="mt-1 flex items-center gap-1.5 truncate text-xs text-muted-foreground empty:hidden">
+        <p class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground empty:hidden">
           <span class="inline-flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap md:hidden">
             <Zap v-if="product.fulfillment_type === 'auto'" class="h-3 w-3 shrink-0 fill-current text-info" aria-hidden="true" />
             <Clock v-else class="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
-            {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+            {{ heading.delivery || getFulfillmentTypeLabel(product.fulfillment_type) }}
           </span>
           <span class="shrink-0 md:hidden" :class="stock.text">{{ getStockStatusLabel(product) }}</span>
-          <span v-for="(tag, tagIndex) in (product.tags ?? []).slice(0, maxTags)" :key="tagIndex" class="truncate rounded bg-card px-1.5 leading-5 max-md:hidden">
+          <span v-for="tag in heading.tags.slice(0, maxTags)" :key="tag" class="break-words rounded bg-card px-1.5 leading-5">
             {{ tag }}
           </span>
         </p>
@@ -48,7 +48,7 @@
       >
         <Zap v-if="product.fulfillment_type === 'auto'" class="h-3 w-3 shrink-0 fill-current text-info" aria-hidden="true" />
         <Clock v-else class="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
-        {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+        {{ heading.delivery || getFulfillmentTypeLabel(product.fulfillment_type) }}
       </span>
     </span>
 
@@ -63,8 +63,8 @@
         {{ formatPrice(product.price_amount, siteCurrency) }}
       </span>
       <span class="flex items-baseline gap-1 whitespace-nowrap" :class="price.class" :aria-label="price.aria">
-        <b class="text-[19px] font-bold leading-tight tracking-tight">{{ formatPrice(price.amount, '') }}</b>
-        <span v-if="siteCurrency" class="text-[11px] font-semibold text-muted-foreground">{{ siteCurrency }}</span>
+        <b class="text-[19px] font-bold leading-tight tracking-tight">{{ displayAmount }}</b>
+        <span v-if="currencySuffix" class="text-[11px] font-semibold text-muted-foreground">{{ currencySuffix }}</span>
       </span>
     </div>
 
@@ -85,7 +85,7 @@
   <article
     v-else
     class="pcard theme-float group relative flex h-full cursor-pointer flex-col rounded-[22px] bg-card p-1.5 text-card-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-    :class="[lead && 'col-span-2 max-md:flex-row md:row-span-2 md:p-2', soldOut && 'opacity-60']"
+    :class="[solo ? 'col-span-full flex-row md:p-2' : lead && 'col-span-2 max-md:flex-row md:row-span-2 md:p-2', soldOut && 'opacity-60']"
     :style="{ '--h': hue }"
     role="link"
     tabindex="0"
@@ -95,7 +95,7 @@
     <div
       class="relative grid shrink-0 place-items-center overflow-hidden rounded-2xl"
       :class="[
-        lead ? 'max-md:aspect-square max-md:w-[42%] md:min-h-32 md:flex-1' : 'aspect-[16/10]',
+        solo ? 'w-[36%] max-w-64 min-h-32' : lead ? 'max-md:w-[36%] min-h-32 md:flex-1' : 'aspect-[16/10]',
         hasImage ? 'bg-muted' : 'bg-[hsl(var(--h)_62%_94%)] dark:bg-[hsl(var(--h)_32%_17%)]',
         soldOut && 'grayscale',
       ]"
@@ -106,9 +106,9 @@
           class="absolute inset-0 h-full w-full scale-150 object-cover opacity-50 blur-2xl saturate-150" />
         <!-- 绝对定位：不让图片的原始尺寸撑高卡片 -->
         <div class="absolute inset-0 flex items-center justify-center">
-          <img :src="displayImageSrc" :alt="title" loading="lazy" decoding="async"
-            class="pcard-tile h-[62%] w-auto max-w-[80%] rounded-xl object-cover"
-            :class="lead && 'md:h-[56%] md:rounded-2xl'"
+          <img :src="displayImageSrc" alt="" loading="lazy" decoding="async"
+            class="pcard-tile max-h-[82%] max-w-[86%] rounded-xl object-contain"
+            :class="lead && 'md:rounded-2xl'"
             @error="handleImageError" />
         </div>
       </template>
@@ -121,37 +121,37 @@
       <span v-if="flag" class="pcard-flag absolute left-2 top-2" :class="flag.class">{{ flag.label }}</span>
     </div>
 
-    <div class="flex min-w-0 flex-1 flex-col px-2.5 pb-2 pt-3" :class="lead && 'md:flex-none md:px-3.5 md:pb-3 md:pt-4'">
-      <h3 class="line-clamp-2 text-sm font-semibold leading-snug" :class="lead && 'max-md:text-base md:line-clamp-1 md:text-xl md:tracking-tight'">
-        {{ title }}
+    <div class="flex min-w-0 flex-1 flex-col px-2.5 pb-2 pt-3" :class="[lead && 'md:px-4 md:pb-3 md:pt-4', lead && !solo && 'md:flex-none']">
+      <h3 class="break-words text-sm font-semibold leading-snug" :title="title" :class="lead && 'max-md:text-base md:text-xl md:tracking-tight'">
+        {{ heading.title }}
       </h3>
       <p v-if="lead && description" class="mt-1 hidden truncate text-[13px] text-muted-foreground md:block">
         {{ description }}
       </p>
-      <div class="mt-1 flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
-        <span class="inline-flex min-w-0 items-center gap-1">
+      <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+        <span class="inline-flex items-center gap-1 rounded-md bg-info/10 px-1.5 leading-5 text-foreground">
           <Zap v-if="product.fulfillment_type === 'auto'" class="h-3 w-3 shrink-0 fill-current text-info" aria-hidden="true" />
           <Clock v-else class="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
-          <span class="shrink-0">{{ getFulfillmentTypeLabel(product.fulfillment_type) }}</span>
-          <span v-for="(tag, tagIndex) in (product.tags ?? []).slice(0, maxTags)" :key="tagIndex"
-            class="min-w-0 truncate rounded bg-secondary px-1.5 leading-5">
-            {{ tag }}
-          </span>
+          <span class="shrink-0">{{ heading.delivery || getFulfillmentTypeLabel(product.fulfillment_type) }}</span>
+        </span>
+        <span v-for="tag in heading.tags.slice(0, maxTags)" :key="tag"
+          class="max-w-full break-words rounded-md bg-secondary px-1.5 leading-5 text-foreground/80">
+          {{ tag }}
         </span>
         <span v-if="product.stock_status === 'low_stock'" class="shrink-0 font-medium text-warning">
           {{ getStockStatusLabel(product) }}
         </span>
       </div>
 
-      <div class="mt-auto flex items-end justify-between gap-2 pt-3">
-        <div class="flex min-w-0 flex-col tabular-nums">
+      <div class="mt-auto flex flex-wrap items-center justify-between gap-2 pt-3">
+        <div class="flex flex-col tabular-nums">
           <span v-if="price.discounted" class="theme-price-original truncate text-[11px] leading-tight"
             :aria-label="t('products.originalPriceAria', { price: formatPrice(product.price_amount, siteCurrency) })">
             {{ formatPrice(product.price_amount, siteCurrency) }}
           </span>
           <span class="flex items-baseline gap-1 whitespace-nowrap" :class="price.class" :aria-label="price.aria">
-            <b class="text-[19px] font-bold leading-tight tracking-tight" :class="lead && 'md:text-[28px]'">{{ formatPrice(price.amount, '') }}</b>
-            <span v-if="siteCurrency" class="text-[11px] font-semibold text-muted-foreground" :class="lead && 'md:text-[13px]'">{{ siteCurrency }}</span>
+            <b class="text-[19px] font-bold leading-tight tracking-tight" :class="lead && 'md:text-[26px]'">{{ displayAmount }}</b>
+            <span v-if="currencySuffix" class="text-[11px] font-semibold text-muted-foreground" :class="lead && 'md:text-[13px]'">{{ currencySuffix }}</span>
           </span>
         </div>
         <button
@@ -191,12 +191,14 @@ import { computed, ref, watch } from 'vue'
 import { Clock, ShoppingCart, Zap } from 'lucide-vue-next'
 import { getFirstImageUrl, getImageUrl, placeholderHue } from '../utils/image'
 import { useLocalized, useProductLabels } from '../composables/useProduct'
+import { catalogPrice, productHeading } from '../utils/catalogPresentation'
 
 const props = withDefaults(defineProps<{
   product: any
   maxTags?: number
   /** 分类首位的大卡：占 2 列 2 行，带描述和购买按钮 */
   lead?: boolean
+  solo?: boolean
   /** 列表模式的表格行，需放在使用 rowColsClass 表头的容器里 */
   row?: boolean
 }>(), {
@@ -210,12 +212,14 @@ defineEmits<{
   quickBuy: [product: any]
 }>()
 
-const { t } = useI18n()
-const { getLocalizedText, siteCurrency, formatPrice } = useLocalized()
+const { t, locale } = useI18n()
+const { getLocalizedText, siteCurrency, formatPrice: basePrice } = useLocalized()
+const formatPrice = (amount: unknown, currency: string) => catalogPrice(basePrice(amount, currency), locale.value)
 const { getFulfillmentTypeLabel, getStockStatusLabel, isSoldOut, hasPromotionPrice, getPromotionPriceAmount, hasPromotionRules, hasWholesalePrices, getCardExclusivePrice } = useProductLabels()
 const exclusivePrice = computed(() => getCardExclusivePrice(props.product))
 
 const title = computed(() => getLocalizedText(props.product.title))
+const heading = computed(() => productHeading(title.value, props.product.tags, props.product.fulfillment_type))
 const soldOut = computed(() => isSoldOut(props.product))
 const description = computed(() => getLocalizedText(props.product.description))
 
@@ -230,6 +234,9 @@ const price = computed(() => {
   }
   return { amount: p.price_amount, discounted: false, class: soldOut.value ? 'text-muted-foreground' : '', aria: t('products.priceAria', { price: formatPrice(p.price_amount, siteCurrency.value) }) }
 })
+
+const currencySuffix = computed(() => siteCurrency.value === 'CNY' && locale.value.startsWith('zh') ? '' : siteCurrency.value)
+const displayAmount = computed(() => formatPrice(price.value.amount, currencySuffix.value ? '' : siteCurrency.value))
 
 // 封面左上角只放一个最重要的优惠标记
 const deal = computed(() => {

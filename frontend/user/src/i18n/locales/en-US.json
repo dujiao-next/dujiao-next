@@ -124,6 +124,9 @@
     "label": "Checkout progress"
   },
   "footer": {
+    "telegram": "Telegram",
+    "whatsapp": "WhatsApp",
+    "guide": "Top-up guide",
     "description": "Professional online studio providing quality products and services.",
     "quickLinks": "Quick Links",
     "contact": "Contact Us",
@@ -217,6 +220,8 @@
     "quickBuy": "Buy"
   },
   "productDetail": {
+    "beforePurchase": "Before you buy",
+    "readDetails": "View full details",
     "description": "Description",
     "details": "Details",
     "quantity": "Quantity",
@@ -316,6 +321,9 @@
     "addedToCart": "Added to cart"
   },
   "bottomNav": {
+    "support": "Support",
+    "lookup": "Lookup",
+    "orders": "Orders",
     "home": "Home",
     "products": "Products",
     "cart": "Cart",

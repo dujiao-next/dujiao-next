@@ -36,9 +36,14 @@
             </RouterView>
           </ErrorBoundary>
         </main>
-        <Footer v-if="!isResellerConsole" />
-        <BackToTop v-if="!isResellerConsole" />
-        <MobileBottomNav v-if="!isResellerConsole" />
+        <Footer v-if="!isResellerConsole" class="max-lg:pb-[env(safe-area-inset-bottom,0px)]" />
+        <div v-if="!isResellerConsole" class="classic-tools fixed right-4 z-30 flex flex-col items-end gap-2 md:right-6 lg:bottom-6 lg:z-40">
+          <BackToTop />
+          <div :class="isProductDetail && 'max-lg:hidden'">
+            <StorefrontSupport />
+          </div>
+        </div>
+        <MobileBottomNav v-if="!isResellerConsole && !isProductDetail" show-orders />
       </template>
     </template>
 
@@ -61,6 +66,7 @@ import ConfirmDialog from './components/ConfirmDialog.vue'
 import ErrorBoundary from './components/ErrorBoundary.vue'
 import BackToTop from './components/BackToTop.vue'
 import MobileBottomNav from './components/MobileBottomNav.vue'
+import StorefrontSupport from './components/StorefrontSupport.vue'
 
 // 独立模板外壳按需加载，classic 用户不会拉取其 chunk/样式
 const VaultLayout = defineAsyncComponent(() => import('./templates/vault/layout/VaultLayout.vue'))
@@ -70,6 +76,7 @@ const AtelierLayout = defineAsyncComponent(() => import('./templates/atelier/lay
 const appStore = useAppStore()
 const route = useRoute()
 const isResellerConsole = computed(() => route.meta.resellerConsole === true)
+const isProductDetail = computed(() => route.name === 'product-detail')
 // getActiveTemplate 读取 appStore.config（响应式），config 加载后会重新计算
 const activeTemplate = computed(() => getActiveTemplate())
 
@@ -85,6 +92,15 @@ watch(() => appStore.config?.storefront_template, (value) => rememberTemplate(va
 </script>
 
 <style>
+.classic-tools .back-to-top {
+  position: static;
+}
+@media (max-width: 1023.98px) {
+  .classic-tools {
+    bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 .page-fade-enter-active,
 .page-fade-leave-active {
   transition: opacity 200ms ease;

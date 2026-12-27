@@ -137,6 +137,7 @@ import { useI18n } from 'vue-i18n'
 import { computed } from 'vue'
 import { Mail, Headphones, Link as LinkIcon } from 'lucide-vue-next'
 import { useFooterConfig } from '../composables/useFooterConfig'
+import { customContactLinks } from '../utils/storefrontSupport'
 
 const { t } = useI18n()
 const {
@@ -150,23 +151,6 @@ const {
   footerLinks,
 } = useFooterConfig()
 
-const contactLinks = computed(() => {
-  const links = config.value?.contact?.custom_links
-  if (!Array.isArray(links)) return []
-  return links.flatMap((item: unknown) => {
-    if (!item || typeof item !== 'object') return []
-    const link = item as Record<string, unknown>
-    const name = typeof link.name === 'string' ? link.name.trim() : ''
-    const url = typeof link.url === 'string' ? link.url.trim() : ''
-    if (!name || !url) return []
-    try {
-      const parsed = new URL(url)
-      if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return []
-      return [{ name, url }]
-    } catch {
-      return []
-    }
-  })
-})
+const contactLinks = computed(() => customContactLinks(config.value?.contact?.custom_links))
 
 </script>

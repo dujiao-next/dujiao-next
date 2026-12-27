@@ -23,14 +23,14 @@
           :items="[
             { label: t('nav.home'), to: '/' },
             { label: t('nav.products'), to: '/products' },
-            { label: getLocalizedText(product.title) },
+            { label: heading.title },
           ]"
         />
 
         <!-- 大屏：左列图片 + 详情，右列购买面板跟随滚动；小屏按 图片 → 购买 → 详情 顺序堆叠 -->
         <div class="grid gap-5 lg:grid-cols-12 lg:gap-6">
           <ProductStage
-            class="lg:col-span-7"
+            class="lg:col-span-7 max-lg:[&>div:first-child]:max-h-[32vh] max-lg:[&>div:first-child]:w-full max-lg:[&>div:first-child]:p-4"
             :images="images"
             :current-image="currentImage"
             :product-title="getLocalizedText(product.title)"
@@ -38,16 +38,12 @@
             @update:current-image="currentImage = $event"
           />
 
-          <div class="buy-panel theme-float rounded-[22px] bg-card p-5 md:rounded-[28px] md:p-8 lg:sticky lg:top-24 lg:col-span-5 lg:row-span-2 lg:self-start lg:overflow-y-auto">
+          <div class="buy-panel theme-float min-w-0 rounded-[22px] bg-card p-5 md:rounded-[28px] md:p-8 lg:sticky lg:top-24 lg:col-span-5 lg:row-span-2 lg:self-start lg:overflow-y-auto">
             <div v-if="categoryName" class="mb-2 line-clamp-1 text-[13px] text-muted-foreground">{{ categoryName }}</div>
 
-            <h1 class="text-balance text-2xl font-bold leading-snug tracking-tight md:text-[28px]">
-              {{ getLocalizedText(product.title) }}
+            <h1 class="break-words text-balance text-2xl font-bold leading-snug tracking-tight md:text-[28px]" :title="getLocalizedText(product.title)">
+              {{ heading.title }}
             </h1>
-
-            <p v-if="getLocalizedText(product.description)" class="mt-3 text-[15px] leading-relaxed text-muted-foreground">
-              {{ getLocalizedText(product.description) }}
-            </p>
 
             <div class="mt-4 flex flex-wrap items-center gap-1.5">
               <Badge :variant="product.purchase_type === 'guest' ? 'warning' : 'success'">
@@ -58,21 +54,22 @@
               <Badge :variant="product.fulfillment_type === 'auto' ? 'info' : 'neutral'">
                 <Zap v-if="product.fulfillment_type === 'auto'" class="h-3 w-3" />
                 <Clock v-else class="h-3 w-3" aria-hidden="true" />
-                {{ getFulfillmentTypeLabel(product.fulfillment_type) }}
+                {{ heading.delivery || getFulfillmentTypeLabel(product.fulfillment_type) }}
               </Badge>
               <Badge :variant="getStockBadgeVariant(product.stock_status)">
                 {{ getStockStatusLabel(product) }}
               </Badge>
-              <Badge v-for="(tag, index) in product.tags || []" :key="index" variant="neutral">{{ tag }}</Badge>
+              <Badge v-for="tag in heading.tags" :key="tag" variant="neutral">{{ tag }}</Badge>
+              <Badge v-if="singleSpec" variant="neutral">{{ singleSpec }}</Badge>
             </div>
 
             <!-- 价格：数字大、币种小；有优惠时原价划线跟在后面，下面一行说明省了多少 -->
-            <div class="mt-6" :class="price.tone">
+            <div class="mt-5" :class="price.tone">
               <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span class="text-[40px] font-bold leading-none tracking-tight tabular-nums" :class="!price.tone && 'text-foreground'">
-                  {{ formatPrice(price.final, '') }}<span class="ml-1.5 text-sm font-medium text-muted-foreground">{{ siteCurrency }}</span>
+                  {{ price.display }}
                 </span>
-                <span v-if="price.original" class="theme-price-original">{{ formatPrice(price.original, siteCurrency) }}</span>
+                <span v-if="price.original" class="theme-price-original">{{ catalogPrice(formatPrice(price.original, siteCurrency), locale) }}</span>
                 <Badge v-if="(selectedSku && hasSkuPromotionPrice(selectedSku)) || (!selectedSku && hasPromotionPrice(product))" variant="danger">
                   {{ t('products.promotionTag') }}
                 </Badge>
@@ -89,7 +86,7 @@
               </h2>
               <div class="flex flex-wrap gap-2">
                 <Badge v-for="tier in selectedSkuWholesaleRules" :key="`${tier.sku_id || tier.sku_code || 'all'}-${tier.min_quantity}`" variant="success" class="rounded-full px-3 py-1 font-medium">
-                  {{ formatWholesaleTier(tier) }}
+                  {{ catalogPrice(formatWholesaleTier(tier), locale) }}
                 </Badge>
               </div>
             </div>
@@ -103,13 +100,19 @@
               <ul class="space-y-1">
                 <li v-for="rule in getPromotionRules(product)" :key="rule.id" class="text-sm text-orange-600 dark:text-orange-300/90 flex items-center gap-1.5">
                   <span class="w-1 h-1 rounded-full bg-orange-400 dark:bg-orange-500 shrink-0"></span>
-                  <span>{{ formatPromotionRule(rule) }}</span>
+                  <span>{{ catalogPrice(formatPromotionRule(rule), locale) }}</span>
                 </li>
               </ul>
             </div>
 
+            <PurchaseNotice
+              class="mt-5"
+              :description="getLocalizedText(product.description)"
+              :content="getLocalizedText(product.content)"
+              @details="detailsRef?.scrollIntoView({ block: 'start' })"
+            />
 
-            <div v-if="activeSkus.length" class="mt-6">
+            <div v-if="activeSkus.length > 1" class="mt-6">
               <h2 class="mb-2.5 text-[13px] font-semibold text-muted-foreground">{{ t('productDetail.skuTitle') }}</h2>
               <div class="grid grid-cols-2 gap-2">
                 <button
@@ -165,8 +168,8 @@
               </div>
             </div>
 
-            <!-- 购买按钮：小屏滚出视野后由底部固定条接管 -->
-            <div ref="purchaseActionsRef" class="mt-6 space-y-3">
+            <!-- 手机端的购买按钮常驻底部，库存提示和推广入口仍在原位置。 -->
+            <div class="mt-6 space-y-3" :class="!cannotPurchaseReason && !purchaseWarning && !canShareAffiliateLink && 'max-lg:hidden'">
               <Alert v-if="cannotPurchaseReason" variant="destructive">
                 <AlertDescription class="font-semibold">{{ cannotPurchaseReason }}</AlertDescription>
               </Alert>
@@ -174,10 +177,10 @@
                 <AlertDescription class="font-semibold text-warning">{{ purchaseWarning }}</AlertDescription>
               </Alert>
 
-              <Button v-if="requiresLogin" :class="[inkButton, 'w-full']" @click="goLogin">
+              <Button v-if="requiresLogin" :class="[inkButton, 'hidden w-full lg:inline-flex']" @click="goLogin">
                 {{ t('productDetail.loginToBuy') }}
               </Button>
-              <div v-else class="grid grid-cols-2 gap-3">
+              <div v-else class="hidden grid-cols-2 gap-3 lg:grid">
                 <Button variant="secondary" class="h-12 rounded-full font-semibold" :disabled="!canPurchase" @click="addToCart">
                   <ShoppingCart />
                   {{ t('productDetail.addToCart') }}
@@ -196,7 +199,7 @@
           </div>
 
           <div v-if="product.content || relatedPosts.length" class="min-w-0 space-y-5 lg:col-span-7 lg:space-y-6">
-            <section v-if="product.content" class="theme-float rounded-[22px] bg-card p-5 md:rounded-[28px] md:p-8">
+            <section v-if="getLocalizedText(product.content)" ref="detailsRef" class="theme-float scroll-mt-24 rounded-[22px] bg-card p-5 md:rounded-[28px] md:p-8">
               <h2 class="mb-5 text-[19px] font-bold tracking-tight md:text-[22px]">{{ t('productDetail.details') }}</h2>
               <div
                 v-html="processHtmlForDisplay(getLocalizedText(product.content))"
@@ -238,22 +241,29 @@
 
         <!-- Mobile Fixed Purchase Bar -->
         <ProductMobileBar
-          :visible="showMobileBar && !!product && !loading"
+          visible
           :requires-login="requiresLogin"
           :can-purchase="canPurchase"
-          :show-member-price="mobileBarShowMemberPrice"
-          :member-price-display="mobileBarMemberPriceDisplay"
-          :show-sku-promotion-price="mobileBarShowSkuPromotionPrice"
-          :sku-promotion-price-display="mobileBarSkuPromotionPriceDisplay"
-          :show-sku-price="mobileBarShowSkuPrice"
-          :sku-price-display="mobileBarSkuPriceDisplay"
-          :show-product-promotion-price="mobileBarShowProductPromotionPrice"
-          :product-promotion-price-display="mobileBarProductPromotionPriceDisplay"
-          :product-price-display="mobileBarProductPriceDisplay"
+          :product-price-display="quantity > 1 ? `${t('orderDetail.unitPriceLabel')} ${price.display}` : price.display"
           @add-to-cart="addToCart"
           @buy-now="buyNow"
           @go-login="goLogin"
-        />
+        >
+          <template #shortcuts>
+            <div class="flex shrink-0 items-center gap-1">
+              <StorefrontSupport in-bar />
+              <router-link to="/cart" class="inline-flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] hover:bg-muted">
+                <span class="relative">
+                  <ShoppingCart class="size-5" aria-hidden="true" />
+                  <span v-if="cart.totalItems" class="absolute -right-2.5 -top-1.5 rounded-full bg-foreground px-1 text-[10px] font-bold text-background">
+                    {{ cart.totalItems > 99 ? '99+' : cart.totalItems }}
+                  </span>
+                </span>
+                {{ t('bottomNav.cart') }}
+              </router-link>
+            </div>
+          </template>
+        </ProductMobileBar>
       </div>
 
       <!-- Error State -->
@@ -278,42 +288,30 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onUnmounted } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft, Clock, Link2, Lock, Minus, Plus, RotateCw, ShoppingCart, Tag, UserPlus, Zap } from 'lucide-vue-next'
 import { getImageUrl } from '../utils/image'
 import { processHtmlForDisplay } from '../utils/content'
 import { useProductDetail } from '../composables/useProductDetail'
 import ProductStage from '../components/product/ProductStage.vue'
+import PurchaseNotice from '../components/product/PurchaseNotice.vue'
+import { catalogPrice, productHeading } from '../utils/catalogPresentation'
+import { formatSkuSpecValues } from '../utils/sku'
 import { resolveDetailPrice } from '../utils/detailPrice'
 import ProductMobileBar from '../components/product/ProductMobileBar.vue'
+import StorefrontSupport from '../components/StorefrontSupport.vue'
+import { useCartStore } from '../stores/cart'
 import BreadcrumbNav from '../components/BreadcrumbNav.vue'
 import EmptyState from '../components/EmptyState.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const detailsRef = ref<HTMLElement | null>(null)
 
-// 视图专属：移动端固定购买条（IntersectionObserver 监听桌面购买区是否出屏）
-const purchaseActionsRef = ref<HTMLElement | null>(null)
-const showMobileBar = ref(false)
-let observer: IntersectionObserver | null = null
-
-const setupMobileBarObserver = () => {
-  if (observer) observer.disconnect()
-  if (!purchaseActionsRef.value) return
-  observer = new IntersectionObserver(
-    (entries) => {
-      const entry = entries[0]
-      if (entry) {
-        showMobileBar.value = !entry.isIntersecting
-      }
-    },
-    { threshold: 0.1 }
-  )
-  observer.observe(purchaseActionsRef.value)
-}
+const cart = useCartStore()
 
 // 全部业务逻辑由 useProductDetail 提供（与 vault 模板共用，保证功能一致）
 const {
@@ -337,11 +335,12 @@ const {
   backToListTo,
   addToCart, buyNow, goLogin, loadProduct,
   canShareAffiliateLink, copyAffiliateLink, affiliateRateHint,
-  mobileBarShowMemberPrice, mobileBarMemberPriceDisplay,
-  mobileBarShowSkuPromotionPrice, mobileBarSkuPromotionPriceDisplay,
-  mobileBarShowSkuPrice, mobileBarSkuPriceDisplay,
-  mobileBarShowProductPromotionPrice, mobileBarProductPromotionPriceDisplay, mobileBarProductPriceDisplay,
-} = useProductDetail({ onLoaded: () => setupMobileBarObserver() })
+} = useProductDetail()
+
+const heading = computed(() => productHeading(getLocalizedText(product.value?.title), product.value?.tags, product.value?.fulfillment_type))
+const singleSpec = computed(() => activeSkus.value.length === 1
+  ? formatSkuSpecValues(selectedSku.value?.spec_values, locale.value)
+  : '')
 
 // 主操作用墨色，与首页一致；蓝色只留给链接
 const inkButton = 'h-12 rounded-full bg-foreground font-semibold text-background hover:bg-foreground/85'
@@ -374,22 +373,16 @@ const price = computed(() => {
       ? { price: getPromotionPriceAmount(item), save: getPromotionSaveAmount(item) }
       : undefined,
   })
-  const saved = `${t('products.saveAmount')} ${formatPrice(resolved.saved, siteCurrency.value)}`
+  const saved = `${t('products.saveAmount')} ${catalogPrice(formatPrice(resolved.saved, siteCurrency.value), locale.value)}`
   const tag = { member: t('products.memberPriceTag'), wholesale: t('products.wholesaleTag') }[resolved.kind as 'member' | 'wholesale']
   return {
-    final: resolved.final,
+    display: catalogPrice(formatPrice(resolved.final, siteCurrency.value), locale.value),
     original: resolved.original,
     tone: resolved.kind ? TONE[resolved.kind] : '',
     note: resolved.kind ? (tag ? `${tag} · ${saved}` : saved) : '',
   }
 })
 
-onUnmounted(() => {
-  if (observer) {
-    observer.disconnect()
-    observer = null
-  }
-})
 </script>
 
 <style scoped>

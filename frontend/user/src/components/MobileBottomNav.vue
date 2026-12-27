@@ -20,6 +20,7 @@
             {{ cartCount > 99 ? '99+' : cartCount }}
           </span>
         </div>
+        <ClipboardList v-else-if="item.icon === 'orders'" class="w-5 h-5" />
         <!-- Me -->
         <User v-else-if="item.icon === 'me'" class="w-5 h-5" />
         <span>{{ t(item.label) }}</span>
@@ -32,11 +33,12 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { Home, LayoutGrid, ShoppingCart, User } from 'lucide-vue-next'
+import { ClipboardList, Home, LayoutGrid, ShoppingCart, User } from 'lucide-vue-next'
 import { useCartStore } from '../stores/cart'
 import { useUserAuthStore } from '../stores/userAuth'
 import { useAppStore } from '../stores/app'
 
+const props = defineProps<{ showOrders?: boolean }>()
 const route = useRoute()
 const { t } = useI18n()
 const cartStore = useCartStore()
@@ -51,6 +53,11 @@ const navItems = computed(() => {
     { path: '/', icon: 'home', label: 'bottomNav.home' },
     ...(!isListMode.value ? [{ path: '/products', icon: 'products', label: 'bottomNav.products' }] : []),
     { path: '/cart', icon: 'cart', label: 'bottomNav.cart' },
+    ...(props.showOrders ? [{
+      path: userAuthStore.isAuthenticated ? '/me/orders' : '/guest/orders',
+      icon: 'orders',
+      label: userAuthStore.isAuthenticated ? 'bottomNav.orders' : 'bottomNav.lookup',
+    }] : []),
     { path: userAuthStore.isAuthenticated ? '/me' : '/auth/login', icon: 'me', label: 'bottomNav.me' },
   ]
   return items
@@ -58,6 +65,7 @@ const navItems = computed(() => {
 
 const isActive = (path: string) => {
   if (path === '/') return route.path === '/'
+  if (props.showOrders && path === '/me' && route.path.startsWith('/me/orders')) return false
   return route.path.startsWith(path)
 }
 </script>

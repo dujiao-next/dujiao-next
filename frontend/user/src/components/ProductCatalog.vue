@@ -151,7 +151,8 @@
                 v-for="(product, index) in group.products"
                 :key="product.id"
                 :product="product"
-                :lead="index === 0 && group.products.length >= LEAD_MIN_GROUP_SIZE"
+                :solo="group.products.length === 1"
+                :lead="index === 0 && (group.products.length === 1 || group.products.length >= LEAD_MIN_GROUP_SIZE)"
                 @click="goToProduct"
                 @quick-buy="openQuickBuy"
               />
@@ -186,6 +187,7 @@
 
     <ProductQuickBuy
       v-if="quickBuyProduct"
+      classic
       :product="quickBuyProduct"
       :visible="quickBuyVisible"
       @update:visible="quickBuyVisible = $event"
@@ -199,6 +201,8 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronRight, LayoutGrid, Search, X } from 'lucide-vue-next'
 import { getImageUrl } from '../utils/image'
+import { productAPI } from '../api'
+import { visibleGroups } from '../utils/catalogPresentation'
 import { useLocalized } from '../composables/useProduct'
 import { useProductList } from '../composables/useProductList'
 import { useProductListGroups } from '../composables/useProductListGroups'
@@ -234,8 +238,10 @@ const {
   selectedCategory,
   searchQuery,
   currentPage,
+  pageSize,
   totalPages,
-  categoryGroups,
+  total,
+  categoryGroups: allGroups,
   categoryMap,
   selectCategory,
   changePage,
@@ -251,6 +257,43 @@ const {
 })
 
 const groups = useProductListGroups(products, categoryMap)
+const emptyCategories = ref(new Set<number>())
+const categoryGroups = computed(() => visibleGroups(allGroups.value, emptyCategories.value))
+
+// 分类接口没有数量。完整目录直接复用列表；搜索、分类和分页结果不能作为空分类的依据。
+let disposed = false
+const checkCategories = async () => {
+  const ids = [...categoryMap.value.keys()]
+  if (!ids.length || disposed) return
+  let rows = products.value
+  let count = total.value
+  if (selectedCategory.value || searchQuery.value.trim() || !rows.length) {
+    try {
+      const { data } = await productAPI.list({ page: 1, page_size: pageSize.value })
+      if (!Array.isArray(data.data) || !data.pagination) return
+      rows = data.data
+      count = Number(data.pagination.total)
+    } catch {
+      return
+    }
+  }
+  const populated = new Set(rows.map(p => Number(p.category_id || p.category?.id)))
+  const missing = ids.filter(id => !populated.has(id))
+  if (rows.length === count) {
+    emptyCategories.value = new Set(missing)
+    return
+  }
+  // 目录跨页时只核实未出现的分类，每次只请求一件商品，失败时保留入口。
+  for (const id of missing) {
+    if (disposed) return
+    try {
+      const { data } = await productAPI.list({ category_id: id, page_size: 1 })
+      if (data.pagination?.total === 0) emptyCategories.value.add(id)
+    } catch {
+      return
+    }
+  }
+}
 
 // 大屏左侧有分类栏，网格比通栏时少一列
 const isList = computed(() => props.layout === 'list')
@@ -301,8 +344,14 @@ const goToProduct = (slug: string) => {
   router.push(`/products/${slug}`)
 }
 
-onMounted(initialize)
-onUnmounted(cleanup)
+onMounted(async () => {
+  await initialize()
+  await checkCategories()
+})
+onUnmounted(() => {
+  disposed = true
+  cleanup()
+})
 </script>
 
 <style scoped>
