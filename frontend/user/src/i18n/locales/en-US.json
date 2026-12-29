@@ -1332,6 +1332,14 @@
     "cryptoAmount": "On-chain amount due",
     "cryptoChain": "Chain / network",
     "cryptoToken": "Payment token",
+    "funding": {
+      "base": "Need USDC on Base?",
+      "tron": "Need USDT on TRON?",
+      "notice": "Bitpont opens in a new tab and may charge fees. Fund your own wallet first. Never use the invoice address for a swap or bridge. Keep enough for network fees, then return, check the deadline and pay the exact amount separately.",
+      "swapEth": "Swap ETH for USDC on Base",
+      "swapTrx": "Swap TRX for USDT on TRON",
+      "bridge": "Bridge Binance-Peg USDC from BNB Smart Chain to Base"
+    },
     "copyWalletAddress": "Copy wallet address",
     "qrTitle": "Scan to pay",
     "qrTip": "Open your payment app and scan to complete payment.",

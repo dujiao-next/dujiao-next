@@ -7,6 +7,7 @@ import { useTelegramMiniAppStore } from '../stores/telegramMiniApp'
 import { orderStatusLabel } from '../utils/status'
 import { fulfillmentTypeLabel } from '../utils/fulfillment'
 import { debounceAsync } from '../utils/debounce'
+import { resolveCryptoFunding } from '../utils/cryptoFunding'
 import { copyText } from '../utils/clipboard'
 import { amountToCents, centsToAmount } from '../utils/money'
 import { buildSkuDisplayTextFromSnapshot } from '../utils/sku'
@@ -389,6 +390,12 @@ export function usePayment() {
   const showCountdown = computed(() => Boolean(expiresAtMs.value && order.value?.status === 'pending_payment'))
   const showResultView = computed(() => Boolean(paymentResult.value && order.value && order.value.status === 'pending_payment' && !orderExpired.value && !orderCanceled.value))
   const pollingActive = computed(() => pollTimer.value !== null)
+  const cryptoFunding = computed(() => {
+    if (import.meta.env.VITE_DUJIAOPAY_FUNDING !== 'bitpont' || isTelegramMiniApp.value ||
+      loading.value || submitting.value || redirecting.value || error.value || !pollingActive.value ||
+      !showResultView.value || !showQRCode.value || orderNoQuery.value !== order.value?.order_no) return null
+    return resolveCryptoFunding(order.value, paymentResult.value, now.value)
+  })
   const orderItems = computed(() => (Array.isArray(order.value?.items) ? order.value.items : []))
   const customerFeeApplied = computed(() => isCustomerSurchargePayment(paymentResult.value) && (amountToCents(paymentResult.value?.fee_amount) || 0) > 0)
   // payable_amount/amount/online_pay_amount 均为 payment.Amount 或其派生值——换汇渠道
@@ -1388,6 +1395,7 @@ export function usePayment() {
     payLinkOpenedTip,
     // crypto / qr
     cryptoWalletAddress,
+    cryptoFunding,
     cryptoPaymentDetails,
     hasCryptoPaymentDetails,
     qrUsingPayLinkFallback,

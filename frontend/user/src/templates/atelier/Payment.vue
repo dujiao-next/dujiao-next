@@ -112,6 +112,7 @@
                   <span v-if="walletAddressCopied" class="text-xs font-medium text-success">{{ t('payment.copied') }}</span>
                 </div>
               </div>
+              <CryptoFundingHelp v-if="cryptoFunding" :key="paymentResult.payment_id" :funding="cryptoFunding" />
             </div>
 
             <div v-else class="rounded-[18px] border bg-background p-6">
@@ -450,6 +451,7 @@
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, Copy, ExternalLink } from 'lucide-vue-next'
 import { pageAlertVariant, pageAlertToneClass } from '../../utils/alerts'
+import CryptoFundingHelp from '../../components/payment/CryptoFundingHelp.vue'
 import PaymentAmountBreakdown from '../../components/payment/PaymentAmountBreakdown.vue'
 import PaymentChannelSelector from '../../components/payment/PaymentChannelSelector.vue'
 import EmptyState from '../../components/EmptyState.vue'
@@ -469,7 +471,7 @@ const {
   backLink, showGuestAuthForm, walletOnlyPayment, showBalanceOption, configReady, channels,
   selectedChannel, selectedChannelName, cachedChannelName, resultChannelName, interactionLabel,
   paymentResultTitle, paymentGuideTitle, paymentGuideTip, showPayLink, showTelegramPayHint, payLinkOpenedTip,
-  cryptoWalletAddress, cryptoPaymentDetails, hasCryptoPaymentDetails, qrUsingPayLinkFallback, showQRCode, qrImageUrl,
+  cryptoFunding, cryptoWalletAddress, cryptoPaymentDetails, hasCryptoPaymentDetails, qrUsingPayLinkFallback, showQRCode, qrImageUrl,
   orderExpired, orderCanceled, paymentAlert, countdownExpired, countdownText, showCountdown, showResultView, pollingActive, orderItems,
   customerFeeApplied, customerFeeAmountDisplay, payableAmountDisplay, walletBalanceDisplay,
   expectedWalletPaidDisplay, expectedOnlinePayDisplay, expectedOnlinePayCents, requiresOnlineChannel,

@@ -1332,6 +1332,14 @@
     "cryptoAmount": "鏈上應付數量",
     "cryptoChain": "鏈/網路",
     "cryptoToken": "支付幣種",
+    "funding": {
+      "base": "需要 Base 網路的 USDC？",
+      "tron": "需要 TRON 網路的 USDT？",
+      "notice": "Bitpont 將在新分頁開啟，可能收取費用。請先為自己的錢包補充資金，切勿將訂單收款地址用作兌換或跨鏈的接收地址。請預留網路手續費，返回後核對付款期限，再依訂單顯示的確切金額另行付款。",
+      "swapEth": "在 Base 上用 ETH 兌換 USDC",
+      "swapTrx": "在 TRON 上用 TRX 兌換 USDT",
+      "bridge": "將 BNB 智慧鏈上的 Binance-Peg USDC 跨鏈至 Base"
+    },
     "copyWalletAddress": "複製錢包地址",
     "qrTitle": "請使用掃碼支付",
     "qrTip": "打開支付應用掃碼完成支付。",
