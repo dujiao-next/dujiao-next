@@ -1599,11 +1599,14 @@
       "statusMap": {
         "pending_payment": "Pending payment",
         "paid": "Paid",
+        "fulfilling": "Processing",
+        "partially_delivered": "Partially delivered",
         "completed": "Completed",
         "delivered": "Delivered",
         "partially_refunded": "Partially refunded",
         "refunded": "Refunded",
-        "canceled": "Canceled"
+        "canceled": "Canceled",
+        "expired": "Expired"
       },
       "profit": {
         "credited": "Credited",

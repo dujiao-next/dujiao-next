@@ -43,16 +43,23 @@ export const useResellerOrders = () => {
     }
   }
 
-  const loadDetail = async (orderNo: string) => {
-    detailLoading.value = true
-    detailError.value = ''
+  const loadDetail = async (orderNo: string, options?: { silent?: boolean }) => {
+    const silent = options?.silent === true && detail.value !== null
+    if (!silent) {
+      detailLoading.value = true
+      detailError.value = ''
+    }
     try {
       const response = await resellerAPI.orderDetail(orderNo)
       detail.value = response.data.data || null
     } catch (err) {
-      detailError.value = err instanceof Error && err.message ? err.message : 'error'
+      if (!silent) {
+        detailError.value = err instanceof Error && err.message ? err.message : 'error'
+      }
     } finally {
-      detailLoading.value = false
+      if (!silent) {
+        detailLoading.value = false
+      }
     }
   }
 
