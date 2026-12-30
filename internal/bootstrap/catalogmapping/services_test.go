@@ -469,6 +469,11 @@ func TestSyncProductRemapsUpstreamWholesaleSKUID(t *testing.T) {
 	if localSKU.ID == 201 {
 		t.Fatalf("test setup invalid: local sku id should differ from upstream id")
 	}
+	// 批发价只在开启自动同步价格时才会写回本地。
+	if err := db.Model(&siteconnectiondomain.Connection{}).Where("id = ?", mapping.ConnectionID).
+		Update("auto_sync_price", true).Error; err != nil {
+		t.Fatalf("enable auto_sync_price failed: %v", err)
+	}
 
 	if err := svc.SyncProduct(mapping.ID); err != nil {
 		t.Fatalf("SyncProduct returned error: %v", err)
