@@ -95,7 +95,7 @@ func (s *Service) SyncProduct(mappingID uint) error {
 			break
 		}
 	}
-	needsPricing := conn.AutoSyncPrice || hasNewSKU || len(upProduct.WholesalePrices) > 0
+	needsPricing := conn.AutoSyncPrice || hasNewSKU
 
 	var categoryParents map[uint]uint
 	// 分类树是否可用：false 表示这一轮不能安全算价，下游只同步库存/上下架，不改售价。
@@ -233,8 +233,9 @@ func (s *Service) SyncProduct(mappingID uint) error {
 		s.recalcProductPrice(localProduct)
 	}
 
+	// 批发价与售价同受自动同步价格开关控制，关闭时保留本地配置（包括已清空的批发价）。
 	// 上游未返回批发价时不覆盖本地配置，避免运营手动配置被同步任务清空。
-	if markupReady && len(upProduct.WholesalePrices) > 0 && localProduct != nil {
+	if conn.AutoSyncPrice && markupReady && len(upProduct.WholesalePrices) > 0 && localProduct != nil {
 		if err := s.syncUpstreamWholesalePrices(mapping, localProduct.ID, conn, upProduct, markupPercent); err != nil {
 			logger.Warnw("sync_upstream_wholesale_prices_failed",
 				"mapping_id", mapping.ID,
@@ -803,7 +804,8 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 		s.recalcProductPrice(localProduct)
 	}
 
-	if applyPrice && len(upProduct.WholesalePrices) > 0 {
+	// 批发价与售价同受自动同步价格开关控制，关闭时保留本地配置（包括已清空的批发价）。
+	if conn.AutoSyncPrice && applyPrice && len(upProduct.WholesalePrices) > 0 {
 		if err := s.syncUpstreamWholesalePrices(mapping, localProduct.ID, conn, upProduct, markupPercent); err != nil {
 			logger.Warnw("sync_upstream_wholesale_prices_failed",
 				"mapping_id", mapping.ID,
