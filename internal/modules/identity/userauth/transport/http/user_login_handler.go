@@ -145,7 +145,7 @@ func (h *UserLoginHandler) UserLogin(c *gin.Context) {
 	}
 
 	if h.captcha != nil {
-		if captchaErr := h.captcha.Verify(constants.CaptchaSceneLogin, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
+		if captchaErr := h.captcha.Verify(c.Request.Context(), constants.CaptchaSceneLogin, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
 			switch {
 			case errors.Is(captchaErr, captcha.ErrRequired):
 				h.recordLogin(c, req.Email, 0, constants.LoginLogStatusFailed, constants.LoginLogFailReasonCaptchaRequired, constants.LoginLogSourceWeb)

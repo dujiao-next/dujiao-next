@@ -30,7 +30,7 @@ type OrderCreateService interface {
 
 // GuestCreateCaptcha 游客下单验证码端口。
 type GuestCreateCaptcha interface {
-	VerifyGuestCreateOrder(payload captchahttp.CaptchaPayloadRequest, clientIP string) error
+	VerifyGuestCreateOrder(ctx context.Context, payload captchahttp.CaptchaPayloadRequest, clientIP string) error
 }
 
 // CreatePaymentInput 创建支付输入。
@@ -247,7 +247,7 @@ func (h *CreateHandler) verifyGuestCreateCaptcha(c *gin.Context, payload captcha
 	if h.captcha == nil {
 		return true
 	}
-	if captchaErr := h.captcha.VerifyGuestCreateOrder(payload, c.ClientIP()); captchaErr != nil {
+	if captchaErr := h.captcha.VerifyGuestCreateOrder(c.Request.Context(), payload, c.ClientIP()); captchaErr != nil {
 		switch {
 		case errors.Is(captchaErr, captcha.ErrRequired):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.captcha_required", nil)

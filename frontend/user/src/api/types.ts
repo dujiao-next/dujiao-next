@@ -292,6 +292,14 @@ export interface ResellerSiteConfigPayload {
         builtin: Record<string, boolean>
         custom_items: Array<{ name: ResellerLocalizedText; url: string }>
     }
+    captcha?: {
+        mode: 'inherit' | 'turnstile' | 'image' | 'none' | string
+        turnstile?: {
+            site_key?: string
+            secret_key?: string
+            has_secret?: boolean
+        }
+    }
 }
 
 export interface ResellerSiteConfigData extends ResellerSiteConfigPayload {

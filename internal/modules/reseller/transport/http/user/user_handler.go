@@ -63,6 +63,7 @@ type siteConfigRequest struct {
 	SEO          resellermodule.ResellerSEOInput          `json:"seo"`
 	FooterLinks  []resellermodule.ResellerFooterLinkInput `json:"footer_links"`
 	NavConfig    resellermodule.ResellerNavConfigInput    `json:"nav_config"`
+	Captcha      resellermodule.ResellerCaptchaInput      `json:"captcha"`
 }
 
 func (req siteConfigRequest) toInput() resellermodule.ResellerSiteConfigInput {
@@ -75,6 +76,7 @@ func (req siteConfigRequest) toInput() resellermodule.ResellerSiteConfigInput {
 		SEO:          req.SEO,
 		FooterLinks:  req.FooterLinks,
 		NavConfig:    req.NavConfig,
+		Captcha:      req.Captcha,
 	}
 }
 

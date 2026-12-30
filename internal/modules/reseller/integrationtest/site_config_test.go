@@ -19,7 +19,7 @@ import (
 func TestAdminResellerSiteConfigUpdateAndAudit(t *testing.T) {
 	h, db := setupAdminResellerManagementHandlerTest(t)
 	resellerRepo := resellergormstore.New(db)
-	h.ResellerSiteConfigService = resellermodule.NewSiteConfigService(resellerRepo)
+	h.ResellerSiteConfigService = resellermodule.NewSiteConfigService(resellerRepo, "test-secret")
 	profile := seedAdminResellerManagementProfile(t, db, resellerdomain.ProfileStatusActive)
 	body := strings.NewReader(`{"site_name":"Admin Edited","support":{"telegram":"https://t.me/admin"}}`)
 	c, recorder := newAdminResellerManagementContext(http.MethodPut, fmt.Sprintf("/admin/resellers/site-configs/%d", profile.ID), body)
@@ -48,7 +48,7 @@ func TestAdminResellerSiteConfigUpdateAndAudit(t *testing.T) {
 func TestAdminResellerSiteConfigResetAndList(t *testing.T) {
 	h, db := setupAdminResellerManagementHandlerTest(t)
 	resellerRepo := resellergormstore.New(db)
-	h.ResellerSiteConfigService = resellermodule.NewSiteConfigService(resellerRepo)
+	h.ResellerSiteConfigService = resellermodule.NewSiteConfigService(resellerRepo, "test-secret")
 	profile := seedAdminResellerManagementProfile(t, db, resellerdomain.ProfileStatusActive)
 	if _, err := resellerRepo.UpsertSiteConfig(resellerdomain.SiteConfig{ResellerID: profile.ID, SiteName: "Reset Me"}); err != nil {
 		t.Fatalf("create site config failed: %v", err)

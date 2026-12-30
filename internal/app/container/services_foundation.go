@@ -50,7 +50,7 @@ func (c *Container) initPolicyAndSettingServices() {
 	c.ResellerDomainResolver = reseller.NewDomainResolver(c.ResellerStore, c.Config.Reseller)
 	c.ResellerPricingResolver = orderapp.NewResellerPricingResolver(c.ResellerStore)
 	c.ResellerManagementService = reseller.NewManagementService(c.ResellerStore, c.Config.Reseller)
-	c.ResellerSiteConfigService = reseller.NewSiteConfigService(c.ResellerStore)
+	c.ResellerSiteConfigService = reseller.NewSiteConfigService(c.ResellerStore, c.Config.App.SecretKey)
 	c.ResellerProductSettingService = reseller.NewProductSettingService(c.ResellerStore, c.ProductRepo)
 	c.ResellerAccountingQuery = reseller.NewAccountingQueryService(c.ResellerStore)
 	c.ResellerAccountingWithdraw = reseller.NewAccountingWithdrawService(c.ResellerStore)
@@ -106,6 +106,7 @@ func (c *Container) loadRuntimeSettings() {
 func (c *Container) initIdentityAndCatalogServices() {
 	c.EmailSender = notificationsmtp.New(&c.Config.Email)
 	c.CaptchaService = captchaapp.NewService(c.SettingService, c.Config.Captcha, captchaturnstile.New())
+	c.CaptchaService.SetResellerCaptchaReader(resellerCaptchaReaderAdapter{svc: c.ResellerSiteConfigService})
 	c.AuthService = adminauthapp.NewService(c.Config, c.AdminStore)
 	c.TOTPService = admintotpapp.NewService(c.Config, c.AdminStore, cache.Client())
 	c.UserTOTPService = usertotpapp.NewService(c.Config, c.UserStore, cache.Client())

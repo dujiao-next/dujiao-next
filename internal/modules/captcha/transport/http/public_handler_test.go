@@ -1,6 +1,7 @@
 package captchahttp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -18,7 +19,7 @@ type fakeGenerator struct {
 	err       error
 }
 
-func (f fakeGenerator) GenerateImageChallenge() (*captchacontract.ImageChallenge, error) {
+func (f fakeGenerator) GenerateImageChallenge(context.Context) (*captchacontract.ImageChallenge, error) {
 	return f.challenge, f.err
 }
 

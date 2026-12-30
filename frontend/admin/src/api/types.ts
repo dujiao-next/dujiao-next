@@ -937,6 +937,14 @@ export interface AdminResellerSiteConfigPayload {
       enabled?: boolean
     }>
   }
+  captcha?: {
+    mode?: string
+    turnstile?: {
+      site_key?: string
+      secret_key?: string
+      has_secret?: boolean
+    }
+  }
 }
 
 export interface AdminResellerSiteConfig extends Required<Pick<AdminResellerSiteConfigPayload, 'announcement' | 'support' | 'seo' | 'nav_config'>> {
@@ -945,6 +953,14 @@ export interface AdminResellerSiteConfig extends Required<Pick<AdminResellerSite
   site_name: string
   logo: string
   favicon: string
+  captcha?: {
+    mode?: string
+    turnstile?: {
+      site_key?: string
+      secret_key?: string
+      has_secret?: boolean
+    }
+  }
   footer_links: Array<{
     name?: AdminResellerLocalizedText
     url?: string

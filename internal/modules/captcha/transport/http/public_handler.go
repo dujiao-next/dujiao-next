@@ -1,6 +1,7 @@
 package captchahttp
 
 import (
+	"context"
 	"errors"
 
 	captchacontract "github.com/dujiao-next/internal/modules/captcha/contract"
@@ -12,7 +13,7 @@ import (
 
 // ImageChallengeGenerator 生成图片验证码挑战。
 type ImageChallengeGenerator interface {
-	GenerateImageChallenge() (*captchacontract.ImageChallenge, error)
+	GenerateImageChallenge(ctx context.Context) (*captchacontract.ImageChallenge, error)
 }
 
 // PublicHandler 处理公开验证码请求。
@@ -31,7 +32,7 @@ func (h *PublicHandler) GetImageCaptcha(c *gin.Context) {
 		return
 	}
 
-	challenge, err := h.generator.GenerateImageChallenge()
+	challenge, err := h.generator.GenerateImageChallenge(c.Request.Context())
 	if err != nil {
 		switch {
 		case errors.Is(err, captchacontract.ErrConfigInvalid):

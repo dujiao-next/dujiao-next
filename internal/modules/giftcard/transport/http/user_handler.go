@@ -1,6 +1,7 @@
 package giftcardhttp
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -21,7 +22,7 @@ import (
 
 // CaptchaVerifier 是礼品卡兑换所需的验证码端口。
 type CaptchaVerifier interface {
-	Verify(scene string, payload captchahttp.CaptchaPayloadRequest, clientIP string) error
+	Verify(ctx context.Context, scene string, payload captchahttp.CaptchaPayloadRequest, clientIP string) error
 }
 
 // UserService 是用户侧礼品卡兑换端口。
@@ -59,7 +60,7 @@ func (h *UserHandler) Redeem(c *gin.Context) {
 		return
 	}
 	if h.captcha != nil {
-		if captchaErr := h.captcha.Verify(constants.CaptchaSceneGiftCardRedeem, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
+		if captchaErr := h.captcha.Verify(c.Request.Context(), constants.CaptchaSceneGiftCardRedeem, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
 			respondCaptchaError(c, captchaErr)
 			return
 		}

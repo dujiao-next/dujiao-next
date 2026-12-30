@@ -1,8 +1,10 @@
 package presenter
 
 import (
+	"strings"
 	"time"
 
+	resellercontract "github.com/dujiao-next/internal/modules/reseller/contract"
 	resellerdomain "github.com/dujiao-next/internal/modules/reseller/domain"
 
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
@@ -105,6 +107,7 @@ type ResellerSiteConfigResp struct {
 	SEO          jsonmap.JSON  `json:"seo"`
 	FooterLinks  []interface{} `json:"footer_links"`
 	NavConfig    jsonmap.JSON  `json:"nav_config"`
+	Captcha      jsonmap.JSON  `json:"captcha"`
 	UpdatedAt    time.Time     `json:"updated_at"`
 }
 
@@ -139,6 +142,7 @@ type AdminResellerSiteConfigResp struct {
 	SEO          jsonmap.JSON                      `json:"seo"`
 	FooterLinks  []interface{}                     `json:"footer_links"`
 	NavConfig    jsonmap.JSON                      `json:"nav_config"`
+	Captcha      jsonmap.JSON                      `json:"captcha"`
 	Profile      *ResellerSiteConfigProfileRefResp `json:"profile,omitempty"`
 	CreatedAt    time.Time                         `json:"created_at"`
 	UpdatedAt    time.Time                         `json:"updated_at"`
@@ -297,6 +301,38 @@ func NewResellerManagementSnapshotResp(profile *resellerdomain.Profile, domains 
 	}
 }
 
+// resellerCaptchaResp 返回脱敏后的分销站验证码配置：Secret Key 永不回传。
+func resellerCaptchaResp(raw jsonmap.JSON) jsonmap.JSON {
+	mode := resellercontract.CaptchaModeInherit
+	siteKey := ""
+	hasSecret := false
+	if raw != nil {
+		if value, ok := raw["mode"].(string); ok && strings.TrimSpace(value) != "" {
+			mode = strings.ToLower(strings.TrimSpace(value))
+		}
+		var turnstile map[string]interface{}
+		switch typed := raw["turnstile"].(type) {
+		case map[string]interface{}:
+			turnstile = typed
+		case jsonmap.JSON:
+			turnstile = map[string]interface{}(typed)
+		}
+		if turnstile != nil {
+			siteKey, _ = turnstile["site_key"].(string)
+			secret, _ := turnstile["secret_key"].(string)
+			hasSecret = strings.TrimSpace(secret) != ""
+		}
+	}
+	return jsonmap.JSON{
+		"mode": mode,
+		"turnstile": jsonmap.JSON{
+			"site_key":   strings.TrimSpace(siteKey),
+			"secret_key": "",
+			"has_secret": hasSecret,
+		},
+	}
+}
+
 func NewResellerSiteConfigResp(row *resellerdomain.SiteConfig) *ResellerSiteConfigResp {
 	if row == nil {
 		return nil
@@ -311,6 +347,7 @@ func NewResellerSiteConfigResp(row *resellerdomain.SiteConfig) *ResellerSiteConf
 		SEO:          row.SEOJSON,
 		FooterLinks:  resellerFooterLinksFromEnvelope(row.FooterLinksJSON),
 		NavConfig:    row.NavConfigJSON,
+		Captcha:      resellerCaptchaResp(row.CaptchaJSON),
 		UpdatedAt:    row.UpdatedAt,
 	}
 }
@@ -371,6 +408,7 @@ func NewAdminResellerSiteConfigResp(row *resellerdomain.SiteConfig) AdminReselle
 		SEO:          row.SEOJSON,
 		FooterLinks:  resellerFooterLinksFromEnvelope(row.FooterLinksJSON),
 		NavConfig:    row.NavConfigJSON,
+		Captcha:      resellerCaptchaResp(row.CaptchaJSON),
 		Profile:      profile,
 		CreatedAt:    row.CreatedAt,
 		UpdatedAt:    row.UpdatedAt,

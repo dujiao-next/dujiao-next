@@ -17,6 +17,7 @@ import (
 
 	"github.com/dujiao-next/internal/cache"
 	"github.com/dujiao-next/internal/constants"
+	"github.com/dujiao-next/internal/crypto"
 	"github.com/dujiao-next/internal/shared/contactlink"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/mailbrand"
@@ -55,6 +56,18 @@ type ResellerNavConfigInput struct {
 	CustomItems []ResellerFooterLinkInput `json:"custom_items"`
 }
 
+// ResellerCaptchaTurnstileInput 分销站 Turnstile 凭据输入。
+type ResellerCaptchaTurnstileInput struct {
+	SiteKey   string `json:"site_key"`
+	SecretKey string `json:"secret_key"`
+}
+
+// ResellerCaptchaInput 分销站验证码配置输入。Mode 取值为 inherit / turnstile / image / none。
+type ResellerCaptchaInput struct {
+	Mode      string                        `json:"mode"`
+	Turnstile ResellerCaptchaTurnstileInput `json:"turnstile"`
+}
+
 type ResellerSiteConfigInput struct {
 	SiteName     string                    `json:"site_name"`
 	Logo         string                    `json:"logo"`
@@ -64,14 +77,16 @@ type ResellerSiteConfigInput struct {
 	SEO          ResellerSEOInput          `json:"seo"`
 	FooterLinks  []ResellerFooterLinkInput `json:"footer_links"`
 	NavConfig    ResellerNavConfigInput    `json:"nav_config"`
+	Captcha      ResellerCaptchaInput      `json:"captcha"`
 }
 
 type SiteConfigService struct {
-	repo resellercontract.SiteConfigRepository
+	repo       resellercontract.SiteConfigRepository
+	encryptKey []byte
 }
 
-func NewSiteConfigService(repo resellercontract.SiteConfigRepository) *SiteConfigService {
-	return &SiteConfigService{repo: repo}
+func NewSiteConfigService(repo resellercontract.SiteConfigRepository, appSecretKey string) *SiteConfigService {
+	return &SiteConfigService{repo: repo, encryptKey: crypto.DeriveKey(appSecretKey)}
 }
 
 func trimLimit(raw string, max int) string {
@@ -237,7 +252,118 @@ func normalizeResellerNavConfig(input ResellerNavConfigInput) (jsonmap.JSON, err
 	return jsonmap.JSON{"builtin": builtin, "custom_items": custom["items"]}, nil
 }
 
-func (s *SiteConfigService) buildModel(resellerID uint, input ResellerSiteConfigInput) (*resellerdomain.SiteConfig, error) {
+// normalizeResellerCaptcha 归一化分销站验证码配置。
+// SecretKey 留空时保留已有密文；切换到其他模式时保留已存的 Turnstile 凭据，方便切回。
+func (s *SiteConfigService) normalizeResellerCaptcha(input ResellerCaptchaInput, existing jsonmap.JSON) (jsonmap.JSON, error) {
+	mode := strings.ToLower(strings.TrimSpace(input.Mode))
+	switch mode {
+	case "", resellercontract.CaptchaModeInherit:
+		mode = resellercontract.CaptchaModeInherit
+	case resellercontract.CaptchaModeTurnstile, resellercontract.CaptchaModeImage, resellercontract.CaptchaModeNone:
+	default:
+		return nil, newResellerFieldError("captcha_mode")
+	}
+
+	existingSiteKey, existingSecret := resellerCaptchaStoredTurnstile(existing)
+
+	siteKey := trimLimit(input.Turnstile.SiteKey, 200)
+	if siteKey == "" {
+		siteKey = existingSiteKey
+	}
+	encryptedSecret := existingSecret
+	if secret := strings.TrimSpace(input.Turnstile.SecretKey); secret != "" {
+		encrypted, err := crypto.Encrypt(s.encryptKey, secret)
+		if err != nil {
+			return nil, err
+		}
+		encryptedSecret = encrypted
+	}
+	if mode == resellercontract.CaptchaModeTurnstile {
+		if siteKey == "" {
+			return nil, newResellerFieldError("captcha_site_key")
+		}
+		if encryptedSecret == "" {
+			return nil, newResellerFieldError("captcha_secret_key")
+		}
+	}
+
+	out := jsonmap.JSON{"mode": mode}
+	if siteKey != "" || encryptedSecret != "" {
+		out["turnstile"] = jsonmap.JSON{
+			"site_key":   siteKey,
+			"secret_key": encryptedSecret,
+		}
+	}
+	return out, nil
+}
+
+// resellerCaptchaStoredTurnstile 从持久化配置里读取已存的 Turnstile 凭据。
+func resellerCaptchaStoredTurnstile(raw jsonmap.JSON) (siteKey string, encryptedSecret string) {
+	if raw == nil {
+		return "", ""
+	}
+	var turnstile map[string]interface{}
+	switch typed := raw["turnstile"].(type) {
+	case map[string]interface{}:
+		turnstile = typed
+	case jsonmap.JSON:
+		turnstile = map[string]interface{}(typed)
+	}
+	if turnstile == nil {
+		return "", ""
+	}
+	siteKey, _ = turnstile["site_key"].(string)
+	encryptedSecret, _ = turnstile["secret_key"].(string)
+	return strings.TrimSpace(siteKey), strings.TrimSpace(encryptedSecret)
+}
+
+// ResellerCaptchaRuntime 是分销站在运行时生效的验证码配置（SecretKey 已解密）。
+type ResellerCaptchaRuntime struct {
+	Mode               string
+	TurnstileSiteKey   string
+	TurnstileSecretKey string
+}
+
+// GetResellerCaptchaRuntime 读取分销站自定义验证码配置。
+// 未配置或不存在时返回 nil，调用方按沿用主站全局配置处理。
+func (s *SiteConfigService) GetResellerCaptchaRuntime(resellerID uint) (*ResellerCaptchaRuntime, error) {
+	if s == nil || s.repo == nil || resellerID == 0 {
+		return nil, nil
+	}
+	profile, err := s.repo.GetProfileByID(resellerID)
+	if err != nil {
+		return nil, err
+	}
+	if profile == nil || profile.Status != resellerdomain.ProfileStatusActive {
+		return nil, nil
+	}
+	cfg, err := s.repo.GetSiteConfigByResellerID(resellerID)
+	if err != nil {
+		return nil, err
+	}
+	if cfg == nil || cfg.CaptchaJSON == nil {
+		return nil, nil
+	}
+	mode, _ := cfg.CaptchaJSON["mode"].(string)
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" {
+		mode = resellercontract.CaptchaModeInherit
+	}
+	runtime := &ResellerCaptchaRuntime{Mode: mode}
+	if mode != resellercontract.CaptchaModeTurnstile {
+		return runtime, nil
+	}
+	siteKey, encryptedSecret := resellerCaptchaStoredTurnstile(cfg.CaptchaJSON)
+	secret, err := crypto.Decrypt(s.encryptKey, encryptedSecret)
+	if err != nil {
+		return nil, err
+	}
+	runtime.TurnstileSiteKey = siteKey
+	runtime.TurnstileSecretKey = strings.TrimSpace(secret)
+	return runtime, nil
+}
+
+func (s *SiteConfigService) buildModel(resellerID uint, input ResellerSiteConfigInput, existingCaptcha jsonmap.JSON) (*resellerdomain.SiteConfig, error) {
 	logo, err := validateHTTPOrUploadPath(input.Logo)
 	if err != nil {
 		return nil, newResellerFieldError("image")
@@ -262,6 +388,10 @@ func (s *SiteConfigService) buildModel(resellerID uint, input ResellerSiteConfig
 	if err != nil {
 		return nil, err
 	}
+	captcha, err := s.normalizeResellerCaptcha(input.Captcha, existingCaptcha)
+	if err != nil {
+		return nil, err
+	}
 	return &resellerdomain.SiteConfig{
 		ResellerID:       resellerID,
 		SiteName:         trimLimit(input.SiteName, 120),
@@ -273,6 +403,7 @@ func (s *SiteConfigService) buildModel(resellerID uint, input ResellerSiteConfig
 		FooterLinksJSON:  footerLinks,
 		NavConfigJSON:    navConfig,
 		ThemeJSON:        jsonmap.JSON{},
+		CaptchaJSON:      captcha,
 	}, nil
 }
 
@@ -296,14 +427,18 @@ func (s *SiteConfigService) GetUserSiteConfig(userID uint) (*resellerdomain.Prof
 }
 
 func (s *SiteConfigService) UpdateUserSiteConfig(ctx context.Context, userID uint, input ResellerSiteConfigInput) (*resellerdomain.SiteConfig, error) {
-	profile, _, canEdit, err := s.GetUserSiteConfig(userID)
+	profile, existing, canEdit, err := s.GetUserSiteConfig(userID)
 	if err != nil {
 		return nil, err
 	}
 	if !canEdit {
 		return nil, resellercontract.ErrProfileInactive
 	}
-	row, err := s.buildModel(profile.ID, input)
+	var existingCaptcha jsonmap.JSON
+	if existing != nil {
+		existingCaptcha = existing.CaptchaJSON
+	}
+	row, err := s.buildModel(profile.ID, input, existingCaptcha)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +461,15 @@ func (s *SiteConfigService) UpdateAdminSiteConfig(ctx context.Context, resellerI
 	if profile == nil {
 		return nil, productcontract.ErrNotFound
 	}
-	row, err := s.buildModel(resellerID, input)
+	existing, err := s.repo.GetSiteConfigByResellerID(resellerID)
+	if err != nil {
+		return nil, err
+	}
+	var existingCaptcha jsonmap.JSON
+	if existing != nil {
+		existingCaptcha = existing.CaptchaJSON
+	}
+	row, err := s.buildModel(resellerID, input, existingCaptcha)
 	if err != nil {
 		return nil, err
 	}

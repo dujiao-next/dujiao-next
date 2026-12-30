@@ -129,8 +129,8 @@ type publicConfigCaptchaAdapter struct {
 	svc *captchaapp.Service
 }
 
-func (a publicConfigCaptchaAdapter) GetPublicSetting() (jsonmap.JSON, error) {
-	return a.svc.GetPublicSetting()
+func (a publicConfigCaptchaAdapter) GetPublicSetting(ctx context.Context) (jsonmap.JSON, error) {
+	return a.svc.GetPublicSetting(ctx)
 }
 
 type publicConfigTelegramAdapter struct {

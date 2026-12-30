@@ -69,6 +69,13 @@ type ResellerSiteConfigForm = {
   nav_config: {
     builtin: Record<string, boolean>
   }
+  captcha: {
+    mode: string
+    turnstile: {
+      site_key: string
+      secret_key: string
+    }
+  }
 }
 
 const { t, locale } = useI18n()
@@ -102,7 +109,7 @@ const initFiltersFromQuery = () => {
 const pageSizeOptions = [10, 20, 50, 100]
 const navBuiltinKeys = ['blog', 'notice', 'about']
 
-const activeTab = ref<'brand' | 'announcement' | 'support' | 'seo' | 'footer' | 'nav'>('brand')
+const activeTab = ref<'brand' | 'announcement' | 'support' | 'seo' | 'footer' | 'nav' | 'captcha'>('brand')
 const activeLocale = ref<ResellerLocale>('zh-CN')
 const localeLabels: Record<ResellerLocale, string> = {
   'zh-CN': '简体',
@@ -145,7 +152,23 @@ const createBlankForm = (): ResellerSiteConfigForm => ({
       about: true,
     },
   },
+  captcha: {
+    mode: 'inherit',
+    turnstile: {
+      site_key: '',
+      secret_key: '',
+    },
+  },
 })
+
+const captchaHasSecret = ref(false)
+
+const captchaModeOptions = [
+  { value: 'inherit', label: 'admin.resellerSiteConfigs.captchaModes.inherit' },
+  { value: 'turnstile', label: 'admin.resellerSiteConfigs.captchaModes.turnstile' },
+  { value: 'image', label: 'admin.resellerSiteConfigs.captchaModes.image' },
+  { value: 'none', label: 'admin.resellerSiteConfigs.captchaModes.none' },
+]
 
 const form = reactive<ResellerSiteConfigForm>(createBlankForm())
 
@@ -196,6 +219,13 @@ const normalizeConfigForForm = (row: AdminResellerSiteConfig): ResellerSiteConfi
     },
     footer_links: normalizeFooterLinksForForm(row.footer_links),
     nav_config: { builtin },
+    captcha: {
+      mode: row.captcha?.mode || 'inherit',
+      turnstile: {
+        site_key: row.captcha?.turnstile?.site_key || '',
+        secret_key: '',
+      },
+    },
   }
 }
 
@@ -234,6 +264,13 @@ const buildPayload = (): AdminResellerSiteConfigPayload => ({
       about: form.nav_config.builtin.about !== false,
     },
     custom_items: [],
+  },
+  captcha: {
+    mode: form.captcha.mode || 'inherit',
+    turnstile: {
+      site_key: form.captcha.turnstile.site_key.trim(),
+      secret_key: form.captcha.turnstile.secret_key.trim(),
+    },
   },
 })
 
@@ -284,6 +321,7 @@ const openEditor = async (row: AdminResellerSiteConfig) => {
     const latest = response.data.data as AdminResellerSiteConfig
     selectedRow.value = latest
     assignForm(normalizeConfigForForm(latest))
+    captchaHasSecret.value = latest.captcha?.turnstile?.has_secret === true
     activeTab.value = 'brand'
     activeLocale.value = 'zh-CN'
     showEditor.value = true
@@ -458,6 +496,7 @@ onMounted(() => {
             <TabsTrigger value="seo" class="flex-none">{{ t('admin.resellerSiteConfigs.editor.sections.seo') }}</TabsTrigger>
             <TabsTrigger value="footer" class="flex-none">{{ t('admin.resellerSiteConfigs.editor.sections.footer') }}</TabsTrigger>
             <TabsTrigger value="nav" class="flex-none">{{ t('admin.resellerSiteConfigs.editor.sections.nav') }}</TabsTrigger>
+            <TabsTrigger value="captcha" class="flex-none">{{ t('admin.resellerSiteConfigs.editor.sections.captcha') }}</TabsTrigger>
           </TabsList>
 
           <!-- 品牌 -->
@@ -589,6 +628,40 @@ onMounted(() => {
             <div v-for="key in navBuiltinKeys" :key="key" class="flex items-center justify-between rounded-md border border-border px-3 py-2">
               <span class="text-sm text-foreground">{{ t(`admin.resellerSiteConfigs.navItems.${key}`) }}</span>
               <Switch v-model="form.nav_config.builtin[key]" />
+            </div>
+          </TabsContent>
+
+          <!-- 验证码 -->
+          <TabsContent value="captcha" class="mt-4 space-y-4">
+            <div class="grid gap-2 sm:max-w-xs">
+              <Label>{{ t('admin.resellerSiteConfigs.fields.captchaMode') }}</Label>
+              <Select v-model="form.captcha.mode">
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="opt in captchaModeOptions" :key="opt.value" :value="opt.value">
+                    {{ t(opt.label) }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <p class="text-xs text-muted-foreground">{{ t('admin.resellerSiteConfigs.captchaModeHint') }}</p>
+            </div>
+            <div v-if="form.captcha.mode === 'turnstile'" class="grid gap-4 sm:grid-cols-2">
+              <div class="grid gap-2">
+                <Label>{{ t('admin.resellerSiteConfigs.fields.turnstileSiteKey') }}</Label>
+                <Input v-model="form.captcha.turnstile.site_key" maxlength="200" autocomplete="off" />
+              </div>
+              <div class="grid gap-2">
+                <Label>{{ t('admin.resellerSiteConfigs.fields.turnstileSecretKey') }}</Label>
+                <Input
+                  v-model="form.captcha.turnstile.secret_key"
+                  type="password"
+                  maxlength="200"
+                  autocomplete="new-password"
+                  :placeholder="captchaHasSecret ? t('admin.resellerSiteConfigs.fields.turnstileSecretKeep') : ''"
+                />
+              </div>
             </div>
           </TabsContent>
         </Tabs>

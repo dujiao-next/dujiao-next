@@ -23,7 +23,7 @@ var (
 
 // CaptchaVerifier 是发送验证码所需的验证码端口。
 type CaptchaVerifier interface {
-	Verify(scene string, payload captchahttp.CaptchaPayloadRequest, clientIP string) error
+	Verify(ctx context.Context, scene string, payload captchahttp.CaptchaPayloadRequest, clientIP string) error
 }
 
 // UserVerifySettings 是发送验证码所需的设置端口。
@@ -102,7 +102,7 @@ func (h *UserVerifyHandler) SendUserVerifyCode(c *gin.Context) {
 		captchaScene = constants.CaptchaSceneResetSendCode
 	}
 	if captchaScene != "" && h.captcha != nil {
-		if captchaErr := h.captcha.Verify(captchaScene, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
+		if captchaErr := h.captcha.Verify(c.Request.Context(), captchaScene, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
 			respondCaptchaError(c, captchaErr)
 			return
 		}

@@ -1,6 +1,7 @@
 package orderwiring
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -378,11 +379,11 @@ type orderGuestCreateCaptchaAdapter struct {
 	captcha *captchaapp.Service
 }
 
-func (a orderGuestCreateCaptchaAdapter) VerifyGuestCreateOrder(payload captchahttp.CaptchaPayloadRequest, clientIP string) error {
+func (a orderGuestCreateCaptchaAdapter) VerifyGuestCreateOrder(ctx context.Context, payload captchahttp.CaptchaPayloadRequest, clientIP string) error {
 	if a.captcha == nil {
 		return nil
 	}
-	return mapOrderTransportError(a.captcha.Verify(constants.CaptchaSceneGuestCreateOrder, payload.ToCaptchaPayload(), clientIP))
+	return mapOrderTransportError(a.captcha.Verify(ctx, constants.CaptchaSceneGuestCreateOrder, payload.ToCaptchaPayload(), clientIP))
 }
 
 type orderPaymentCreatorAdapter struct {
