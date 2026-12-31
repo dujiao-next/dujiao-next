@@ -110,7 +110,7 @@ func (s *Service) reapplyMarkupPrices(conn *siteconnectiondomain.Connection, cat
 		// 更新 Product.PriceAmount
 		localProduct, err := s.products.GetByID(strconv.FormatUint(uint64(mapping.LocalProductID), 10))
 		if err == nil && localProduct != nil {
-			s.recalcProductPrice(localProduct)
+			s.recalcProductPrice(localProduct, true)
 			updated++
 		}
 	}
@@ -161,8 +161,9 @@ func (s *Service) backfillUpstreamCategoryIDs(ctx context.Context, adapter upstr
 	return true
 }
 
-// recalcProductPrice 重新计算商品基准价格和成本价为最低活跃 SKU 价格
-func (s *Service) recalcProductPrice(product *productdomain.Product) {
+// recalcProductPrice 重新计算商品基准价格和成本价为最低活跃 SKU 价格。
+// updateSalePrice=false 时只同步成本价，保留本地售价不动（关闭自动改价时使用）。
+func (s *Service) recalcProductPrice(product *productdomain.Product, updateSalePrice bool) {
 	allSKUs, err := s.skus.ListByProduct(product.ID, true)
 	if err != nil || len(allSKUs) == 0 {
 		return
@@ -177,7 +178,9 @@ func (s *Service) recalcProductPrice(product *productdomain.Product) {
 			minCostPrice = sku.CostPriceAmount.Decimal
 		}
 	}
-	product.PriceAmount = money.FromDecimal(minPrice.Round(2))
+	if updateSalePrice {
+		product.PriceAmount = money.FromDecimal(minPrice.Round(2))
+	}
 	product.CostPriceAmount = money.FromDecimal(minCostPrice.Round(2))
 	_ = s.products.Update(product)
 }

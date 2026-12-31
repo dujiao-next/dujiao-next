@@ -166,28 +166,51 @@ func (s *Service) SyncProduct(mappingID uint) error {
 			continue
 		}
 
-		upPrice, _ := decimal.NewFromString(upSKU.PriceAmount)
+		upPrice, priceErr := decimal.NewFromString(upSKU.PriceAmount)
+		if priceErr != nil {
+			logger.Warnw("sync_sku_price_parse_error",
+				"upstream_sku_id", upSKU.ID,
+				"price_amount", upSKU.PriceAmount,
+				"error", priceErr,
+			)
+		}
 
-		// 更新 SKU 映射记录
-		skuMappings[i].UpstreamPrice = money.FromDecimal(upPrice.Round(2))
+		// 更新 SKU 映射记录；价格解析失败时保留原上游价格，避免把 0 写进去。
+		if priceErr == nil {
+			skuMappings[i].UpstreamPrice = money.FromDecimal(upPrice.Round(2))
+		}
 		skuMappings[i].UpstreamIsActive = upSKU.IsActive
 		skuMappings[i].StockSyncedAt = &now
 		skuMappings[i].UpstreamStock = upSKU.StockQuantity
-		_ = s.skuMappings.Update(&skuMappings[i])
+		if err := s.skuMappings.Update(&skuMappings[i]); err != nil {
+			logger.Warnw("sync_sku_mapping_update_failed",
+				"mapping_id", mappingID,
+				"sku_mapping_id", skuMappings[i].ID,
+				"error", err,
+			)
+		}
 
 		// 同步本地 SKU 字段
 		localSKU, _ := s.skus.GetByID(skuMappings[i].LocalSKUID)
 		if localSKU != nil {
 			localSKU.SpecValuesJSON = upSKU.SpecValues
 			localSKU.IsActive = upSKU.IsActive
-			// 如果启用了自动同步价格，按加价比例更新本地售价和成本价。
-			// 分类树拿不到时跳过改价，避免按默认加价把售价改低。
-			if conn.AutoSyncPrice && markupReady {
-				newLocalPrice := CalculateLocalPrice(upPrice, conn.ExchangeRate, markupPercent, conn.PriceRoundingMode)
-				localSKU.PriceAmount = money.FromDecimal(newLocalPrice.Round(2))
+			// 成本价只依赖上游价格与汇率，与分类树无关：只要拿到有效上游价格就同步成本价。
+			// 本地售价受自动改价开关和分类树可用性保护，分类树拿不到时不改，避免按默认加价把售价改低。
+			if priceErr == nil {
 				localSKU.CostPriceAmount = money.FromDecimal(convertCurrency(upPrice, conn.ExchangeRate).Round(2))
+				if conn.AutoSyncPrice && markupReady {
+					newLocalPrice := CalculateLocalPrice(upPrice, conn.ExchangeRate, markupPercent, conn.PriceRoundingMode)
+					localSKU.PriceAmount = money.FromDecimal(newLocalPrice.Round(2))
+				}
 			}
-			_ = s.skus.Update(localSKU)
+			if err := s.skus.Update(localSKU); err != nil {
+				logger.Warnw("sync_local_sku_update_failed",
+					"mapping_id", mappingID,
+					"local_sku_id", localSKU.ID,
+					"error", err,
+				)
+			}
 		}
 	}
 
@@ -228,9 +251,9 @@ func (s *Service) SyncProduct(mappingID uint) error {
 		_ = s.skuMappings.Create(newMapping)
 	}
 
-	// ── 2c. 如果启用了自动同步价格，更新 Product.PriceAmount 为最低 SKU 价格 ──
-	if conn.AutoSyncPrice && markupReady && localProduct != nil {
-		s.recalcProductPrice(localProduct)
+	// ── 2c. 重新计算商品成本价；仅当本轮可安全算价且开启自动改价时才同步售价 ──
+	if localProduct != nil {
+		s.recalcProductPrice(localProduct, conn.AutoSyncPrice && markupReady)
 	}
 
 	// 上游未返回批发价时不覆盖本地配置，避免运营手动配置被同步任务清空。
@@ -733,25 +756,45 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 			skuMappings[i].UpstreamIsActive = upSKU.IsActive
 			skuMappings[i].StockSyncedAt = now
 			skuMappings[i].UpstreamStock = upSKU.StockQuantity
-			_ = s.skuMappings.Update(&skuMappings[i])
+			if err := s.skuMappings.Update(&skuMappings[i]); err != nil {
+				logger.Warnw("sync_sku_mapping_update_failed",
+					"mapping_id", mapping.ID,
+					"sku_mapping_id", skuMappings[i].ID,
+					"error", err,
+				)
+			}
 			continue
 		}
 		skuMappings[i].UpstreamPrice = money.FromDecimal(upPrice.Round(2))
 		skuMappings[i].UpstreamIsActive = upSKU.IsActive
 		skuMappings[i].StockSyncedAt = now
 		skuMappings[i].UpstreamStock = upSKU.StockQuantity
-		_ = s.skuMappings.Update(&skuMappings[i])
+		if err := s.skuMappings.Update(&skuMappings[i]); err != nil {
+			logger.Warnw("sync_sku_mapping_update_failed",
+				"mapping_id", mapping.ID,
+				"sku_mapping_id", skuMappings[i].ID,
+				"error", err,
+			)
+		}
 
 		localSKU, _ := s.skus.GetByID(skuMappings[i].LocalSKUID)
 		if localSKU != nil {
 			localSKU.SpecValuesJSON = upSKU.SpecValues
 			localSKU.IsActive = upSKU.IsActive
+			// 成本价只依赖上游价格与汇率，与分类树无关：只要拿到有效上游价格就同步成本价。
+			// 本地售价受自动改价开关和分类树可用性保护，本轮不能安全算价时只保留原售价。
+			localSKU.CostPriceAmount = money.FromDecimal(convertCurrency(upPrice, conn.ExchangeRate).Round(2))
 			if conn.AutoSyncPrice && applyPrice {
 				newLocalPrice := CalculateLocalPrice(upPrice, conn.ExchangeRate, markupPercent, conn.PriceRoundingMode)
 				localSKU.PriceAmount = money.FromDecimal(newLocalPrice.Round(2))
-				localSKU.CostPriceAmount = money.FromDecimal(convertCurrency(upPrice, conn.ExchangeRate).Round(2))
 			}
-			_ = s.skus.Update(localSKU)
+			if err := s.skus.Update(localSKU); err != nil {
+				logger.Warnw("sync_local_sku_update_failed",
+					"mapping_id", mapping.ID,
+					"local_sku_id", localSKU.ID,
+					"error", err,
+				)
+			}
 		}
 	}
 
@@ -798,9 +841,9 @@ func (s *Service) syncProductFromData(mapping *mappingdomain.Mapping, conn *site
 		}
 	}
 
-	// 同步价格（这一轮若不能安全算价，保持原价不动）
-	if conn.AutoSyncPrice && applyPrice && localProduct != nil {
-		s.recalcProductPrice(localProduct)
+	// 同步价格：成本价照常重算；这一轮若不能安全算价则保留本地售价不动。
+	if localProduct != nil {
+		s.recalcProductPrice(localProduct, conn.AutoSyncPrice && applyPrice)
 	}
 
 	if applyPrice && len(upProduct.WholesalePrices) > 0 {
