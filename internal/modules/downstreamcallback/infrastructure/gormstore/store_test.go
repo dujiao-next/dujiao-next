@@ -1,7 +1,6 @@
 package gormstore
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -14,13 +13,24 @@ import (
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	dsn := fmt.Sprintf("file:downstream_callback_%d?mode=memory&cache=shared", time.Now().UnixNano())
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&downstreamdomain.OrderRef{}); err != nil {
 		t.Fatalf("migrate order refs: %v", err)
+	}
+	if err := db.Exec("CREATE TABLE orders (id INTEGER PRIMARY KEY, deleted_at datetime)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO orders (id) VALUES (1), (2), (3), (4), (8)").Error; err != nil {
+		t.Fatal(err)
 	}
 	return New(db)
 }
@@ -56,7 +66,9 @@ func TestStoreFiltersPendingAndCredentialLists(t *testing.T) {
 		{OrderID: 3, ApiCredentialID: 5, CallbackURL: "https://three.example", CallbackStatus: downstreamdomain.StatusSent},
 		{OrderID: 4, ApiCredentialID: 6, CallbackURL: "https://four.example", CallbackStatus: downstreamdomain.StatusPending},
 	}
-	for _, ref := range refs {
+	// 两个列表按创建时间反向排序，显式区分样例时间以避免同一时刻的行顺序不确定。
+	for i, ref := range refs {
+		ref.CreatedAt = time.Unix(1700000000+int64(i), 0).UTC()
 		if err := store.Create(ref); err != nil {
 			t.Fatalf("create ref for order %d: %v", ref.OrderID, err)
 		}

@@ -7,6 +7,7 @@ import (
 	"github.com/dujiao-next/internal/constants"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var localizedJSONSearchKeys = append([]string(nil), constants.SupportedLocales...)
@@ -104,4 +105,31 @@ func ApplyPagination(query *gorm.DB, page, pageSize int) *gorm.DB {
 		offset = 0
 	}
 	return query.Limit(pageSize).Offset(offset)
+}
+
+// LockActiveIDs 在事务中锁住仍存在的业务行。只接受仓储指定的固定表名。
+// PostgreSQL 的共享锁与永久删除的 FOR UPDATE 互斥，SQLite 使用同一写事务。
+func LockActiveIDs(tx *gorm.DB, table string, ids []uint) ([]uint, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var found []uint
+	err := tx.Table(table).Clauses(clause.Locking{Strength: "SHARE"}).
+		Where("id IN ? AND deleted_at IS NULL", ids).Order("id").Pluck("id", &found).Error
+	return found, err
+}
+
+// CreateWithParent 用于在支付、对接或通知完成后异步写入的记录。
+// 避免读取业务快照之后、写入之前主记录被永久删除，或通过关联自动保存重新创建主记录。
+func CreateWithParent(db *gorm.DB, table string, id uint, row any) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		found, err := LockActiveIDs(tx, table, []uint{id})
+		if err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return tx.Omit(clause.Associations).Create(row).Error
+	})
 }

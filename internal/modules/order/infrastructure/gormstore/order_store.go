@@ -407,6 +407,27 @@ func (r *Store) GetAnyByOrderNoAndGuestScoped(orderNo, email, password string, s
 	return &order, nil
 }
 
+// SuccessfulPaymentCounts 以一次分组查询复核主单的渠道收款，避免逐单加载支付详情。
+func (r *Store) SuccessfulPaymentCounts(ids []uint) (map[uint]int64, error) {
+	counts := make(map[uint]int64)
+	if len(ids) == 0 {
+		return counts, nil
+	}
+	var rows []struct {
+		OrderID uint
+		Total   int64
+	}
+	if err := r.db.Table("payments").Select("order_id, COUNT(*) AS total").
+		Where("order_id IN ? AND status = ? AND deleted_at IS NULL", ids, constants.PaymentStatusSuccess).
+		Group("order_id").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		counts[row.OrderID] = row.Total
+	}
+	return counts, nil
+}
+
 // ListChildren 获取子订单列表
 func (r *Store) ListChildren(parentID uint) ([]orderdomain.Order, error) {
 	var orders []orderdomain.Order

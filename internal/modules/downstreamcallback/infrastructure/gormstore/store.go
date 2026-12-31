@@ -5,6 +5,7 @@ import (
 
 	downstreamcontract "github.com/dujiao-next/internal/modules/downstreamcallback/contract"
 	downstreamdomain "github.com/dujiao-next/internal/modules/downstreamcallback/domain"
+	"github.com/dujiao-next/internal/persistence/gormutil"
 
 	"gorm.io/gorm"
 )
@@ -62,11 +63,19 @@ func (s *Store) GetByCredentialAndDownstreamNo(credentialID uint, downstreamOrde
 }
 
 func (s *Store) Create(ref *downstreamdomain.OrderRef) error {
-	return s.db.Create(ref).Error
+	return gormutil.CreateWithParent(s.db, "orders", ref.OrderID, ref)
 }
 
 func (s *Store) Update(ref *downstreamdomain.OrderRef) error {
-	return s.db.Save(ref).Error
+	// 外部请求返回时订单可能已被永久删除，不能通过 Save 重新创建回调引用。
+	if ref == nil || ref.ID == 0 {
+		return downstreamcontract.ErrRefNotFound
+	}
+	result := s.db.Select("*").Where("id = ?", ref.ID).Updates(ref)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return downstreamcontract.ErrRefNotFound
+	}
+	return result.Error
 }
 
 func (s *Store) ListPendingCallbacks(limit int) ([]downstreamdomain.OrderRef, error) {

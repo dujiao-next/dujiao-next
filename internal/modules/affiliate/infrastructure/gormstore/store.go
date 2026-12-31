@@ -8,6 +8,7 @@ import (
 	"github.com/dujiao-next/internal/constants"
 	affiliatecontract "github.com/dujiao-next/internal/modules/affiliate/contract"
 	affiliatedomain "github.com/dujiao-next/internal/modules/affiliate/domain"
+	"github.com/dujiao-next/internal/persistence/gormutil"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -230,7 +231,11 @@ func (r *Store) GetCommissionByOrderAndProfile(orderID, profileID uint, commissi
 
 // CreateCommission 创建佣金记录
 func (r *Store) CreateCommission(commission *affiliatedomain.Commission) error {
-	return r.db.Create(commission).Error
+	// 提现拆分的佣金已持有原流水锁，无需反向锁订单。
+	if commission.CommissionType != constants.AffiliateCommissionTypeOrder {
+		return r.db.Omit(clause.Associations).Create(commission).Error
+	}
+	return gormutil.CreateWithParent(r.db, "orders", commission.OrderID, commission)
 }
 
 // UpdateCommission 更新佣金记录

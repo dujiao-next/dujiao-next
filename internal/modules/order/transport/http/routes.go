@@ -2,12 +2,13 @@ package orderhttp
 
 import "github.com/gin-gonic/gin"
 
-// RegisterAdminRoutes 注册后台订单路由（列表/详情/状态更新）。
+// RegisterAdminRoutes 注册后台订单路由（列表/详情/状态更新/永久删除）。
 func RegisterAdminRoutes(authorized gin.IRoutes, handler *AdminHandler) {
 	if authorized == nil || handler == nil {
 		panic("order admin routes: required dependency is nil")
 	}
 	authorized.GET("/orders", handler.AdminListOrders)
+	authorized.POST("/orders/batch-delete", handler.AdminBatchDeleteOrders)
 	authorized.GET("/orders/:id", handler.AdminGetOrder)
 	authorized.PATCH("/orders/:id", handler.AdminUpdateOrderStatus)
 }

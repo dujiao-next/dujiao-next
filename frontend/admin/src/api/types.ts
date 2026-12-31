@@ -187,10 +187,15 @@ export interface AdminOrder {
   fulfillment?: AdminFulfillment
   children?: AdminOrder[]
   payments?: AdminPayment[]
+  successful_payment_count?: number
   user_display_name?: string
   user_email?: string
   // 订单详情接口返回：退款时是否按比例冲回成本（仪表盘统计口径）
   refund_reverses_cost?: boolean
+}
+
+export type OrderDeletionTarget = Pick<AdminOrder, 'id' | 'order_no' | 'status' | 'updated_at'> & {
+  successful_payment_count: number
 }
 
 export interface AdminUserOAuthIdentity {

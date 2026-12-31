@@ -31,6 +31,12 @@ func (c *Consumer) handleNotificationDispatch(ctx context.Context, task *asynq.T
 		logger.Debugw("worker_notification_dispatch_skip_empty_event")
 		return nil
 	}
+	if c.NotificationLogRepo != nil {
+		exists, err := c.NotificationLogRepo.SourceExists(payload.BizType, payload.BizID)
+		if err != nil || !exists {
+			return err
+		}
+	}
 	if err := c.NotificationService.Dispatch(ctx, payload); err != nil {
 		logger.Warnw("worker_notification_dispatch_failed",
 			"event_type", payload.EventType,

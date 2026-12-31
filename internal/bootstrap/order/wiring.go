@@ -19,7 +19,7 @@ type Handlers struct {
 func New(c *container.Container) Handlers {
 	return Handlers{
 		Admin: ordertransport.NewAdminHandler(
-			orderAdminQueryAdapter{orders: c.OrderService},
+			orderAdminQueryAdapter{PaymentCounter: c.OrderStore, orders: c.OrderService, audit: c.AuthzAuditService},
 			orderAdminUserAdapter{users: c.UserStore},
 			orderAdminCouponAdapter{coupons: c.CouponRepo},
 			orderAdminPromotionAdapter{promotions: c.PromotionRepo},

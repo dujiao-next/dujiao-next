@@ -17,6 +17,7 @@ import (
 	fulfillmentcontract "github.com/dujiao-next/internal/modules/fulfillment/contract"
 	fulfillmentgormstore "github.com/dujiao-next/internal/modules/fulfillment/infrastructure/gormstore"
 	ordercontract "github.com/dujiao-next/internal/modules/order/contract"
+	"github.com/dujiao-next/internal/modules/order/infrastructure/gormstore/deletion"
 	resellercontract "github.com/dujiao-next/internal/modules/reseller/contract"
 	resellergormstore "github.com/dujiao-next/internal/modules/reseller/infrastructure/gormstore"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
@@ -56,6 +57,10 @@ func useTransaction(tx *gorm.DB, guestCredentialSecret []byte) ordercontract.Tra
 
 func (tx transaction) Orders() ordercontract.Store {
 	return &Store{db: tx.db, guestCredentialSecret: tx.guestCredentialSecret}
+}
+
+func (tx transaction) OrderDeletion() ordercontract.DeletionStore {
+	return deletion.New(tx.db, tx.Coupons())
 }
 
 func (tx transaction) Products() productcontract.Repository {

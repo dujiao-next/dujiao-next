@@ -145,7 +145,7 @@ func TestHandleOrderPaidResolvesPerItemAffiliateRate(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			_, db, _ := setupAffiliateServiceTest(t)
-			if err := db.AutoMigrate(&affiliatedomain.Commission{}); err != nil {
+			if err := db.AutoMigrate(&orderdomain.Order{}, &affiliatedomain.Commission{}); err != nil {
 				t.Fatalf("migrate commission: %v", err)
 			}
 			promoter := createAffiliateTestUser(t, db, "promoter@example.com")
@@ -154,6 +154,9 @@ func TestHandleOrderPaidResolvesPerItemAffiliateRate(t *testing.T) {
 			order := &orderdomain.Order{
 				ID: 10, UserID: promoter.ID + 1, Status: constants.OrderStatusPaid, AffiliateProfileID: &profile.ID,
 				Items: tc.items,
+			}
+			if err := db.Omit("Items").Create(order).Error; err != nil {
+				t.Fatalf("seed order: %v", err)
 			}
 			store := affiliategormstore.New(db)
 			settings := settingsapp.NewService(memorysettings.New())
