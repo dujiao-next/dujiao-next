@@ -85,6 +85,7 @@ type StockStatsRow struct {
 }
 
 type InventoryAlertRow struct {
+	BalanceLow        bool
 	ProductID         uint
 	SKUID             uint
 	ProductTitleJSON  jsonmap.JSON

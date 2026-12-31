@@ -37,6 +37,7 @@ type MappingRepository interface {
 
 // SKUMappingRepository 是 SKU 映射持久化端口。
 type SKUMappingRepository interface {
+	StockControls
 	GetByLocalSKUID(skuID uint) (*mappingdomain.SKUMapping, error)
 	ListByProductMapping(productMappingID uint) ([]mappingdomain.SKUMapping, error)
 	ListByProductMappingIDs(productMappingIDs []uint) ([]mappingdomain.SKUMapping, error)

@@ -644,6 +644,13 @@ export const adminAPI = {
   importUpstreamProduct: (data: Record<string, unknown>) => api.post('/admin/product-mappings/import', data),
   batchImportUpstreamProducts: (data: Record<string, unknown>) => api.post('/admin/product-mappings/batch-import', data),
   syncProductMapping: (id: number) => api.post(`/admin/product-mappings/${id}/sync`),
+  updateMappingStock: (id: number, data: {
+    local_sku_id: number
+    local_remaining: number | null
+    expected_remaining: number | null
+    low_stock: number | null
+    budget?: { enabled: boolean, floor: string, expected_enabled: boolean, expected_floor: string }
+  }) => api.put(`/admin/product-mappings/${id}/stock`, data),
   updateProductMappingStatus: (id: number, data: { is_active: boolean }) => api.put(`/admin/product-mappings/${id}/status`, data),
   deleteProductMapping: (id: number) => api.delete(`/admin/product-mappings/${id}`),
   batchSyncProductMappings: (ids: number[]) => api.post('/admin/product-mappings/batch-sync', { ids }),

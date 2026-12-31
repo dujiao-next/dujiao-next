@@ -148,27 +148,27 @@ func (h *PublicHandler) decorateUpstreamStock(product *productdomain.Product, it
 			continue
 		}
 		hasActiveMapping = true
-		sku.UpstreamStock = sm.UpstreamStock
+		sku.UpstreamStock = sm.AvailableStock()
 
 		// 根据展示类型填充对应的库存字段，让前端详情页的库存判断逻辑正确工作
 		if displayType == constants.FulfillmentTypeAuto {
-			if sm.UpstreamStock == -1 {
+			if sm.AvailableStock() == -1 {
 				sku.AutoStockAvailable = -1 // 前端对 auto 类型 -1 不做特殊处理，但总量为负时不限购
 			} else {
-				sku.AutoStockAvailable = int64(sm.UpstreamStock)
+				sku.AutoStockAvailable = int64(sm.AvailableStock())
 			}
 		} else {
-			if sm.UpstreamStock == -1 {
+			if sm.AvailableStock() == -1 {
 				sku.ManualStockTotal = constants.ManualStockUnlimited
 			} else {
-				sku.ManualStockTotal = sm.UpstreamStock
+				sku.ManualStockTotal = sm.AvailableStock()
 			}
 		}
 
-		if sm.UpstreamStock == -1 {
+		if sm.AvailableStock() == -1 {
 			hasUnlimited = true
 		} else {
-			totalStock += sm.UpstreamStock
+			totalStock += sm.AvailableStock()
 		}
 	}
 

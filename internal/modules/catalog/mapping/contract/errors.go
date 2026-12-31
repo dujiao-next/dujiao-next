@@ -3,6 +3,7 @@ package contract
 import "errors"
 
 var (
+	ErrStockConflict             = errors.New("upstream stock settings conflict")
 	ErrMappingNotFound           = errors.New("product mapping not found")
 	ErrMappingAlreadyExists      = errors.New("product mapping already exists for this upstream product")
 	ErrUpstreamProductNotFound   = errors.New("upstream product not found")

@@ -602,12 +602,12 @@ func (h *Handler) applyUpstreamMappings(products []productdomain.Product) map[ui
 				continue
 			}
 			hasActiveMapping = true
-			writeSKUStock(sku, displayType, sm.UpstreamStock)
+			writeSKUStock(sku, displayType, sm.AvailableStock())
 
-			if sm.UpstreamStock < 0 {
+			if sm.AvailableStock() < 0 {
 				hasUnlimited = true
 			} else {
-				totalStock += sm.UpstreamStock
+				totalStock += sm.AvailableStock()
 			}
 		}
 

@@ -3,11 +3,11 @@ package gormstore
 import (
 	"strings"
 
+	"github.com/dujiao-next/internal/constants"
 	cardsecretdomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
 	mappingdomain "github.com/dujiao-next/internal/modules/catalog/mapping/domain"
+	mappingstore "github.com/dujiao-next/internal/modules/catalog/mapping/infrastructure/gormstore"
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
-
-	"github.com/dujiao-next/internal/constants"
 	dashboard "github.com/dujiao-next/internal/modules/dashboard/contract"
 
 	"gorm.io/gorm"
@@ -222,23 +222,19 @@ func (r *Store) GetInventoryAlertItems(lowStockThreshold int64) ([]dashboard.Inv
 		}
 	}
 
-	upstreamMappingsByProduct := make(map[uint][]interface{})
+	upstreamMappingsByProduct := make(map[uint][]mappingdomain.SKUMapping)
 	if len(upstreamProductIDs) > 0 {
-		type skuMappingRow struct {
-			ProductMappingID uint `gorm:"column:product_mapping_id"`
-			LocalSKUID       uint `gorm:"column:local_sku_id"`
-			UpstreamStock    int  `gorm:"column:upstream_stock"`
-			UpstreamIsActive bool `gorm:"column:upstream_is_active"`
-		}
-		var mappingRows []skuMappingRow
-		if err := r.db.Model(&mappingdomain.SKUMapping{}).
-			Select("sku_mappings.product_mapping_id, sku_mappings.local_sku_id, sku_mappings.upstream_stock, sku_mappings.upstream_is_active").
+		var mappingRows []mappingdomain.SKUMapping
+		if err := r.db.Model(&mappingdomain.SKUMapping{}).Select("sku_mappings.*").
 			Joins("JOIN product_mappings ON product_mappings.id = sku_mappings.product_mapping_id").
 			Where("product_mappings.local_product_id IN ? AND product_mappings.deleted_at IS NULL AND sku_mappings.deleted_at IS NULL", upstreamProductIDs).
 			Scan(&mappingRows).Error; err != nil {
 			return nil, err
 		}
 
+		if err := mappingstore.NewSKUMappingStore(r.db).Decorate(mappingRows); err != nil {
+			return nil, err
+		}
 		productMappingToProduct := make(map[uint]uint)
 		var productMappings []mappingdomain.Mapping
 		if err := r.db.Model(&mappingdomain.Mapping{}).
@@ -256,11 +252,7 @@ func (r *Store) GetInventoryAlertItems(lowStockThreshold int64) ([]dashboard.Inv
 			if productID == 0 {
 				continue
 			}
-			upstreamMappingsByProduct[productID] = append(upstreamMappingsByProduct[productID], map[string]interface{}{
-				"local_sku_id":       row.LocalSKUID,
-				"upstream_stock":     row.UpstreamStock,
-				"upstream_is_active": row.UpstreamIsActive,
-			})
+			upstreamMappingsByProduct[productID] = append(upstreamMappingsByProduct[productID], row)
 		}
 	}
 
@@ -325,32 +317,15 @@ func collectManualInventoryAlertRows(product productdomain.Product, lowStockThre
 	return result
 }
 
-func collectUpstreamInventoryAlertRows(product productdomain.Product, skuMappings []interface{}, lowStockThreshold int64) []dashboard.InventoryAlertRow {
+func collectUpstreamInventoryAlertRows(product productdomain.Product, skuMappings []mappingdomain.SKUMapping, lowStockThreshold int64) []dashboard.InventoryAlertRow {
 	result := make([]dashboard.InventoryAlertRow, 0)
 	activeSKUs := activeProductSKUs(product.SKUs)
 
 	// 构建 SKU 映射查找表
-	type skuMappingData struct {
-		LocalSKUID       uint
-		UpstreamStock    int
-		UpstreamIsActive bool
+	mappingByLocalSKU := make(map[uint]mappingdomain.SKUMapping)
+	for _, m := range skuMappings {
+		mappingByLocalSKU[m.LocalSKUID] = m
 	}
-	mappingByLocalSKU := make(map[uint]skuMappingData)
-	for _, item := range skuMappings {
-		if m, ok := item.(map[string]interface{}); ok {
-			localSKUID, _ := m["local_sku_id"].(uint)
-			upstreamStock, _ := m["upstream_stock"].(int)
-			upstreamIsActive, _ := m["upstream_is_active"].(bool)
-			if localSKUID > 0 {
-				mappingByLocalSKU[localSKUID] = skuMappingData{
-					LocalSKUID:       localSKUID,
-					UpstreamStock:    upstreamStock,
-					UpstreamIsActive: upstreamIsActive,
-				}
-			}
-		}
-	}
-
 	// 没有启用 SKU 的情况
 	if len(activeSKUs) == 0 {
 		totalStock := int64(0)
@@ -358,7 +333,10 @@ func collectUpstreamInventoryAlertRows(product productdomain.Product, skuMapping
 			if !mapping.UpstreamIsActive {
 				continue
 			}
-			stock := int64(mapping.UpstreamStock)
+			stock := int64(mapping.AvailableStock())
+			if stock == -1 {
+				return result
+			}
 			if stock < 0 {
 				stock = 0
 			}
@@ -382,11 +360,18 @@ func collectUpstreamInventoryAlertRows(product productdomain.Product, skuMapping
 		if !hasMapp || !mapping.UpstreamIsActive {
 			continue
 		}
-		available := int64(mapping.UpstreamStock)
-		if available < 0 {
-			available = 0
+		available := int64(mapping.AvailableStock())
+		if available == -1 {
+			continue
 		}
-		if alertType := classifyInventoryAlertType(available, lowStockThreshold); alertType != "" {
+		threshold := lowStockThreshold
+		if mapping.LowStock != nil {
+			threshold = int64(*mapping.LowStock)
+		}
+		if v := mapping.StockView; v != nil && v.BalanceLow {
+			threshold = max(threshold, available)
+		}
+		if alertType := classifyInventoryAlertType(available, threshold); alertType != "" {
 			result = append(result, dashboard.InventoryAlertRow{
 				ProductID:         product.ID,
 				SKUID:             sku.ID,
@@ -395,6 +380,7 @@ func collectUpstreamInventoryAlertRows(product productdomain.Product, skuMapping
 				SKUSpecValuesJSON: sku.SpecValuesJSON,
 				FulfillmentType:   constants.FulfillmentTypeUpstream,
 				AlertType:         alertType,
+				BalanceLow:        mapping.StockView != nil && mapping.StockView.BalanceLow,
 				AvailableStock:    available,
 			})
 		}

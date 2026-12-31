@@ -525,6 +525,13 @@ func (s *PaymentService) markOrderPaid(tx paymentcontract.Transaction, order *or
 			}); err != nil {
 				return orderapp.ErrOrderUpdateFailed
 			}
+			for _, item := range child.Items {
+				if item.FulfillmentType == constants.FulfillmentTypeUpstream {
+					if err := tx.ConsumeUpstream(item.SKUID, item.Quantity); err != nil {
+						return err
+					}
+				}
+			}
 			if err := orderapp.ConsumeManualStockByItems(productRepo, productSKURepo, child.Items); err != nil {
 				return err
 			}
@@ -545,6 +552,13 @@ func (s *PaymentService) markOrderPaid(tx paymentcontract.Transaction, order *or
 		return nil
 	}
 
+	for _, item := range order.Items {
+		if item.FulfillmentType == constants.FulfillmentTypeUpstream {
+			if err := tx.ConsumeUpstream(item.SKUID, item.Quantity); err != nil {
+				return err
+			}
+		}
+	}
 	if err := orderapp.ConsumeManualStockByItems(productRepo, productSKURepo, order.Items); err != nil {
 		return err
 	}

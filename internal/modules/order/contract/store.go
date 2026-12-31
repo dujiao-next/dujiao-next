@@ -76,6 +76,8 @@ type ResellerOrderStore interface {
 // Transaction 是已打开事务的订单工作单元。
 // 每个方法只暴露相应领域端口，保证事务原子性同时隔离 GORM。
 type Transaction interface {
+	ReserveUpstream(itemID, sku uint, qty int) error
+	ConsumeUpstream(sku uint, qty int) error
 	Orders() Store
 	Products() productcontract.Repository
 	ProductSKUs() productcontract.SKURepository

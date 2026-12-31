@@ -7,6 +7,7 @@ import (
 	"time"
 
 	cardsecretdomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
+	mappingdomain "github.com/dujiao-next/internal/modules/catalog/mapping/domain"
 	productdomain "github.com/dujiao-next/internal/modules/catalog/product/domain"
 	productgormstore "github.com/dujiao-next/internal/modules/catalog/product/store/gormstore"
 	coupondomain "github.com/dujiao-next/internal/modules/coupon/domain"
@@ -18,6 +19,7 @@ import (
 	paymentapp "github.com/dujiao-next/internal/modules/payment/application"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	paymentgormstore "github.com/dujiao-next/internal/modules/payment/infrastructure/gormstore"
+	siteconnectiondomain "github.com/dujiao-next/internal/modules/siteconnection/domain"
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/shared/jsonmap"
@@ -438,5 +440,43 @@ func TestManualConfirmPaymentReopenConsumesOwnManualStockOnly(t *testing.T) {
 	}
 	if order := fixture.reloadOrder(t); order.PaidAt == nil {
 		t.Fatalf("order should be paid after manual confirm, got status %s", order.Status)
+	}
+}
+
+func TestManualConfirmRechecksAndConsumesUpstreamStockOnce(t *testing.T) {
+	fixture := newManualConfirmFixture(t, constants.OrderStatusCanceled, 1)
+	db := fixture.db
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(db.AutoMigrate(&siteconnectiondomain.Connection{}, &mappingdomain.Mapping{}, &mappingdomain.SKUMapping{}))
+	must(db.Model(&orderdomain.OrderItem{}).Where("order_id=?", fixture.order.ID).Update("fulfillment_type", constants.FulfillmentTypeUpstream).Error)
+	conn := siteconnectiondomain.Connection{}
+	must(db.Create(&conn).Error)
+	m := mappingdomain.Mapping{ConnectionID: conn.ID, LocalProductID: 11, UpstreamProductID: 101, IsActive: true}
+	must(db.Create(&m).Error)
+	sku := mappingdomain.SKUMapping{ProductMappingID: m.ID, LocalSKUID: 21, UpstreamSKUID: 201, UpstreamStock: 10, UpstreamIsActive: true}
+	must(db.Create(&sku).Error)
+	set := func(n int) { must(db.Table("sku_mappings").Where("id=?", sku.ID).Update("local_remaining", n).Error) }
+	set(0)
+	if _, err := fixture.confirm(); !errors.Is(err, orderapp.ErrSupplyUnavailable) {
+		t.Fatalf("reopening sold-out order: %v", err)
+	}
+	if fixture.reloadOrder(t).Status != constants.OrderStatusCanceled {
+		t.Fatal("failed reservation reopened order")
+	}
+	set(2)
+	_, err := fixture.confirm()
+	must(err)
+	if fixture.reloadOrder(t).PaidAt == nil {
+		t.Fatal("expected paid order")
+	}
+	_, _ = fixture.confirm()
+	must(db.First(&sku, sku.ID).Error)
+	if sku.LocalRemaining == nil || *sku.LocalRemaining != 1 {
+		t.Fatalf("expected one unit left, got %+v", sku)
 	}
 }

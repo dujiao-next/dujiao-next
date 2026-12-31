@@ -18,6 +18,7 @@ import (
 
 // ProductMappingService 是后台商品映射端点所需的最小用例接口。
 type ProductMappingService interface {
+	SaveStock(uint, mappingcontract.StockSettings) error
 	List(filter mappingcontract.ListFilter) ([]mappingdomain.Mapping, int64, error)
 	GetByID(id uint) (*mappingdomain.Mapping, error)
 	GetSKUMappings(mappingID uint) ([]mappingdomain.SKUMapping, error)
@@ -493,4 +494,22 @@ func (h *AdminHandler) BatchImportByCategory(c *gin.Context) {
 	}
 
 	response.Success(c, result)
+}
+
+func (h *AdminHandler) UpdateStock(c *gin.Context) {
+	id, err := ginutil.ParseParamUint(c, "id")
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.bad_request", err)
+		return
+	}
+	var in mappingcontract.StockSettings
+	if err = c.ShouldBindJSON(&in); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	if err = h.service.SaveStock(id, in); err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.stock_policy_failed", nil)
+		return
+	}
+	response.Success(c, gin.H{"id": id})
 }
