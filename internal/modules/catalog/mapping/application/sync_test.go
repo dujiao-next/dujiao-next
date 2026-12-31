@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -230,6 +231,93 @@ func TestSyncProductNewSKUUsesParentCategoryMarkupWhenAutoSyncDisabled(t *testin
 	if got := skus.created[0].PriceAmount.String(); got != "15.00" {
 		t.Fatalf("new SKU price = %s, want 15.00 (parent category markup 50%%)", got)
 	}
+}
+
+// 批发价与 SKU 售价一样受「同步时自动更新价格」开关控制：
+// 关闭时，本地清除或修改过的批发价不能被同步写回上游的阶梯。
+func TestSyncWholesalePricesFollowsAutoSyncPrice(t *testing.T) {
+	upProduct := &upstream.UpstreamProduct{
+		ID:          20,
+		IsActive:    true,
+		PriceAmount: "10",
+		WholesalePrices: productdomain.WholesalePriceTiers{
+			{MinQuantity: 10, UnitPrice: money.FromDecimal(decimal.NewFromInt(8))},
+		},
+	}
+	syncPaths := map[string]func(*Service, *mappingdomain.Mapping, *siteconnectiondomain.Connection) error{
+		"single": func(s *Service, _ *mappingdomain.Mapping, _ *siteconnectiondomain.Connection) error {
+			return s.SyncProduct(1)
+		},
+		"batch": func(s *Service, mapping *mappingdomain.Mapping, conn *siteconnectiondomain.Connection) error {
+			now := time.Now()
+			s.syncProductFromData(mapping, conn, upProduct, &now, nil, true)
+			return nil
+		},
+	}
+	for name, runSync := range syncPaths {
+		for _, autoSync := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/auto_sync_price=%t", name, autoSync), func(t *testing.T) {
+				conn := &siteconnectiondomain.Connection{
+					ID:                 1,
+					ExchangeRate:       decimal.NewFromInt(1),
+					PriceMarkupPercent: decimal.NewFromInt(50),
+					AutoSyncPrice:      autoSync,
+					PriceRoundingMode:  "none",
+				}
+				mapping := &mappingdomain.Mapping{ID: 1, ConnectionID: 1, LocalProductID: 10, UpstreamProductID: 20}
+				products := &wholesaleProductRepo{}
+				svc := &Service{
+					mappings:    staticMappingRepo{mapping: mapping},
+					connections: staticConnectionProvider{conn: conn, adapter: &parentCategoryAdapter{product: upProduct}},
+					products:    products,
+					skus:        emptySKURepo{},
+					skuMappings: &recordingSKUMappingRepo{},
+				}
+
+				if err := runSync(svc, mapping, conn); err != nil {
+					t.Fatalf("sync failed: %v", err)
+				}
+				if mapping.LastSyncedAt == nil {
+					t.Fatal("sync did not run to completion")
+				}
+				if !autoSync {
+					if len(products.wholesaleWrites) != 0 {
+						t.Fatalf("wholesale prices must be kept when auto price sync is off, got %+v", products.wholesaleWrites)
+					}
+					return
+				}
+				if len(products.wholesaleWrites) != 1 || len(products.wholesaleWrites[0]) != 1 {
+					t.Fatalf("expected one wholesale tier to be synced, got %+v", products.wholesaleWrites)
+				}
+				// 上游 8 × (1 + 50%) = 12
+				if got := products.wholesaleWrites[0][0].UnitPrice.String(); got != "12.00" {
+					t.Fatalf("wholesale unit price = %s, want 12.00", got)
+				}
+			})
+		}
+	}
+}
+
+// wholesaleProductRepo 记录写回本地商品的批发价。
+type wholesaleProductRepo struct {
+	staticProductRepo
+	wholesaleWrites []productdomain.WholesalePriceTiers
+}
+
+func (r *wholesaleProductRepo) QuickUpdate(_ string, fields map[string]interface{}) error {
+	if tiers, ok := fields["wholesale_prices"].(productdomain.WholesalePriceTiers); ok {
+		r.wholesaleWrites = append(r.wholesaleWrites, tiers)
+	}
+	return nil
+}
+
+// emptySKURepo 模拟没有本地 SKU 的商品。
+type emptySKURepo struct {
+	mappingcontract.SKURepository
+}
+
+func (emptySKURepo) ListByProduct(_ uint, _ bool) ([]productdomain.ProductSKU, error) {
+	return nil, nil
 }
 
 // parentCategoryAdapter 返回「分类 2 的父分类是 1」的分类树，商品接口正常返回。
