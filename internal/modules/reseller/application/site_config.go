@@ -253,23 +253,25 @@ func normalizeResellerNavConfig(input ResellerNavConfigInput) (jsonmap.JSON, err
 }
 
 // normalizeResellerCaptcha 归一化分销站验证码配置。
-// SecretKey 留空时保留已有密文；切换到其他模式时保留已存的 Turnstile 凭据，方便切回。
-func (s *SiteConfigService) normalizeResellerCaptcha(input ResellerCaptchaInput, existing jsonmap.JSON) (jsonmap.JSON, error) {
+// SecretKey 留空时保留已有密文；SiteKey 是明文表单字段，清空即视为清空，不做静默回退。
+// allowNone 为 false（分销商前台自助保存）时禁止将验证码关闭，避免分销域名绕过平台共享接口的验证码。
+func (s *SiteConfigService) normalizeResellerCaptcha(input ResellerCaptchaInput, existing jsonmap.JSON, allowNone bool) (jsonmap.JSON, error) {
 	mode := strings.ToLower(strings.TrimSpace(input.Mode))
 	switch mode {
 	case "", resellercontract.CaptchaModeInherit:
 		mode = resellercontract.CaptchaModeInherit
-	case resellercontract.CaptchaModeTurnstile, resellercontract.CaptchaModeImage, resellercontract.CaptchaModeNone:
+	case resellercontract.CaptchaModeTurnstile, resellercontract.CaptchaModeImage:
+	case resellercontract.CaptchaModeNone:
+		if !allowNone {
+			return nil, newResellerFieldError("captcha_mode")
+		}
 	default:
 		return nil, newResellerFieldError("captcha_mode")
 	}
 
-	existingSiteKey, existingSecret := resellerCaptchaStoredTurnstile(existing)
+	_, existingSecret := resellerCaptchaStoredTurnstile(existing)
 
 	siteKey := trimLimit(input.Turnstile.SiteKey, 200)
-	if siteKey == "" {
-		siteKey = existingSiteKey
-	}
 	encryptedSecret := existingSecret
 	if secret := strings.TrimSpace(input.Turnstile.SecretKey); secret != "" {
 		encrypted, err := crypto.Encrypt(s.encryptKey, secret)
@@ -363,7 +365,7 @@ func (s *SiteConfigService) GetResellerCaptchaRuntime(resellerID uint) (*Reselle
 	return runtime, nil
 }
 
-func (s *SiteConfigService) buildModel(resellerID uint, input ResellerSiteConfigInput, existingCaptcha jsonmap.JSON) (*resellerdomain.SiteConfig, error) {
+func (s *SiteConfigService) buildModel(resellerID uint, input ResellerSiteConfigInput, existingCaptcha jsonmap.JSON, allowNone bool) (*resellerdomain.SiteConfig, error) {
 	logo, err := validateHTTPOrUploadPath(input.Logo)
 	if err != nil {
 		return nil, newResellerFieldError("image")
@@ -388,7 +390,7 @@ func (s *SiteConfigService) buildModel(resellerID uint, input ResellerSiteConfig
 	if err != nil {
 		return nil, err
 	}
-	captcha, err := s.normalizeResellerCaptcha(input.Captcha, existingCaptcha)
+	captcha, err := s.normalizeResellerCaptcha(input.Captcha, existingCaptcha, allowNone)
 	if err != nil {
 		return nil, err
 	}
@@ -438,7 +440,8 @@ func (s *SiteConfigService) UpdateUserSiteConfig(ctx context.Context, userID uin
 	if existing != nil {
 		existingCaptcha = existing.CaptchaJSON
 	}
-	row, err := s.buildModel(profile.ID, input, existingCaptcha)
+	// 分销商前台自助保存不允许关闭验证码，仅管理端可以设置 none。
+	row, err := s.buildModel(profile.ID, input, existingCaptcha, false)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +472,7 @@ func (s *SiteConfigService) UpdateAdminSiteConfig(ctx context.Context, resellerI
 	if existing != nil {
 		existingCaptcha = existing.CaptchaJSON
 	}
-	row, err := s.buildModel(resellerID, input, existingCaptcha)
+	row, err := s.buildModel(resellerID, input, existingCaptcha, true)
 	if err != nil {
 		return nil, err
 	}

@@ -13,8 +13,9 @@ type SettingReader interface {
 }
 
 // TurnstileVerifier 是应用层校验 Turnstile 令牌所需的端口。
+// expectedHostname 非空时要求 siteverify 返回的 hostname 与之一致（用于分销站自有密钥，防止使用其他域名的密钥绕过校验）。
 type TurnstileVerifier interface {
-	Verify(cfg settingssecurity.CaptchaTurnstileSetting, token, clientIP string) error
+	Verify(cfg settingssecurity.CaptchaTurnstileSetting, token, clientIP, expectedHostname string) error
 }
 
 // ResellerCaptchaSetting 是分销站自定义验证码配置。

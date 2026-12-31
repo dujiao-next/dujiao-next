@@ -543,11 +543,12 @@ const announcementTypeOptions = [
     },
 ]
 
+// 分销商前台不提供「关闭验证码」：分销子站与主站共享登录、发码、礼品卡、游客下单等接口，
+// 允许自助关闭会成为绕过验证码的入口；需要关闭只能由管理后台设置。
 const captchaModeOptions = [
     { value: 'inherit', label: 'personalCenter.reseller.siteConfig.captchaModes.inherit' },
     { value: 'turnstile', label: 'personalCenter.reseller.siteConfig.captchaModes.turnstile' },
     { value: 'image', label: 'personalCenter.reseller.siteConfig.captchaModes.image' },
-    { value: 'none', label: 'personalCenter.reseller.siteConfig.captchaModes.none' },
 ]
 
 let captchaHasSecret = ref(false)

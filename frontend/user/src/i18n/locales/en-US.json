@@ -834,8 +834,7 @@
         "captchaModes": {
           "inherit": "Inherit main site",
           "turnstile": "Own Turnstile",
-          "image": "Image captcha",
-          "none": "Disabled"
+          "image": "Image captcha"
         },
         "fields": {
           "siteName": "Site Name",

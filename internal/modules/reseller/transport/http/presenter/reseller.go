@@ -301,6 +301,33 @@ func NewResellerManagementSnapshotResp(profile *resellerdomain.Profile, domains 
 	}
 }
 
+// ResellerSiteConfigFieldErrorKey 将分销站点配置的字段校验错误映射为 i18n 消息 key。
+// 用户端与管理端共用，避免某一端漏映射退回通用错误或 500。
+func ResellerSiteConfigFieldErrorKey(field string) string {
+	switch field {
+	case "support_telegram":
+		return "error.reseller_support_telegram_invalid"
+	case "support_whatsapp":
+		return "error.reseller_support_whatsapp_invalid"
+	case "support_email":
+		return "error.reseller_support_email_invalid"
+	case "support_url":
+		return "error.reseller_support_url_invalid"
+	case "image":
+		return "error.reseller_image_invalid"
+	case "link":
+		return "error.reseller_link_invalid"
+	case "captcha_mode":
+		return "error.reseller_captcha_mode_invalid"
+	case "captcha_site_key":
+		return "error.reseller_captcha_site_key_invalid"
+	case "captcha_secret_key":
+		return "error.reseller_captcha_secret_key_invalid"
+	default:
+		return "error.bad_request"
+	}
+}
+
 // resellerCaptchaResp 返回脱敏后的分销站验证码配置：Secret Key 永不回传。
 func resellerCaptchaResp(raw jsonmap.JSON) jsonmap.JSON {
 	mode := resellercontract.CaptchaModeInherit

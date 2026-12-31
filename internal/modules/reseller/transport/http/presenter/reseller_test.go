@@ -166,3 +166,18 @@ func TestResellerSiteConfigRespMasksCaptchaSecret(t *testing.T) {
 		t.Fatalf("expected default inherit mode, got %#v", defaultResp.Captcha)
 	}
 }
+
+func TestResellerSiteConfigFieldErrorKeyMapsCaptchaFields(t *testing.T) {
+	cases := map[string]string{
+		"captcha_mode":       "error.reseller_captcha_mode_invalid",
+		"captcha_site_key":   "error.reseller_captcha_site_key_invalid",
+		"captcha_secret_key": "error.reseller_captcha_secret_key_invalid",
+		"support_url":        "error.reseller_support_url_invalid",
+		"unknown_field":      "error.bad_request",
+	}
+	for field, want := range cases {
+		if got := ResellerSiteConfigFieldErrorKey(field); got != want {
+			t.Fatalf("field %q: got key %q want %q", field, got, want)
+		}
+	}
+}

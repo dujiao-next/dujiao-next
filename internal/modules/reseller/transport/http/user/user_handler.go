@@ -200,7 +200,7 @@ func (h *UserHandler) UpdateSiteConfig(c *gin.Context) {
 	if err != nil {
 		var fieldErr *resellermodule.ResellerSiteConfigFieldError
 		if errors.As(err, &fieldErr) {
-			ginutil.RespondError(c, response.CodeBadRequest, siteConfigFieldErrorKey(fieldErr.Field), nil)
+			ginutil.RespondError(c, response.CodeBadRequest, dto.ResellerSiteConfigFieldErrorKey(fieldErr.Field), nil)
 			return
 		}
 		respondUserManagementError(c, err, "error.save_failed")

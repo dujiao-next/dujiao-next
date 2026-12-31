@@ -155,7 +155,12 @@ func (s *Service) Verify(ctx context.Context, scene string, payload contract.Ver
 		if s.turnstile == nil {
 			return contract.ErrVerifyFailed
 		}
-		return s.turnstile.Verify(setting.Turnstile, token, strings.TrimSpace(clientIP))
+		// 分销站请求要求 siteverify 返回的 hostname 与当前租户域名一致，防止用其他域名或测试密钥绕过。
+		expectedHostname := ""
+		if tenant, ok := resellercontract.TenantFromContext(ctx); ok && tenant.IsReseller() {
+			expectedHostname = tenant.Host
+		}
+		return s.turnstile.Verify(setting.Turnstile, token, strings.TrimSpace(clientIP), expectedHostname)
 	case constants.CaptchaProviderNone:
 		return contract.ErrConfigInvalid
 	default:
@@ -199,6 +204,7 @@ func (s *Service) resolveSetting(ctx context.Context) (settingssecurity.CaptchaS
 	switch strings.ToLower(strings.TrimSpace(override.Mode)) {
 	case resellercontract.CaptchaModeImage:
 		setting.Provider = constants.CaptchaProviderImage
+		setting.Scenes = resellerCaptchaScenes(setting.Scenes)
 	case resellercontract.CaptchaModeNone:
 		// 分销站主动关闭验证码：提供方置空且清空场景开关，避免关闭场景外的校验逻辑误判。
 		setting.Provider = constants.CaptchaProviderNone
@@ -211,12 +217,29 @@ func (s *Service) resolveSetting(ctx context.Context) (settingssecurity.CaptchaS
 			return setting, nil
 		}
 		setting.Provider = constants.CaptchaProviderTurnstile
+		setting.Scenes = resellerCaptchaScenes(setting.Scenes)
 		setting.Turnstile.SiteKey = siteKey
 		setting.Turnstile.SecretKey = secretKey
 	default:
 		// inherit：沿用全局配置。
 	}
 	return settingssecurity.NormalizeCaptchaSetting(setting), nil
+}
+
+// resellerCaptchaScenes 分销站自行开启 image / turnstile 时生效的验证场景。
+// 主站关闭验证码（provider=none）时全局场景全部为 false，此时分销站的独立配置
+// 若不启用场景，下发的 scenes 全为 false 且 Verify 会直接放行，等同于未生效。
+func resellerCaptchaScenes(base settingssecurity.CaptchaSceneSetting) settingssecurity.CaptchaSceneSetting {
+	if base.Login || base.RegisterSendCode || base.ResetSendCode || base.GuestCreateOrder || base.GiftCardRedeem {
+		return base
+	}
+	return settingssecurity.CaptchaSceneSetting{
+		Login:            true,
+		RegisterSendCode: true,
+		ResetSendCode:    true,
+		GuestCreateOrder: true,
+		GiftCardRedeem:   true,
+	}
 }
 
 func (s *Service) getSetting() (settingssecurity.CaptchaSetting, error) {

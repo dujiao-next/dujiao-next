@@ -782,8 +782,7 @@
         "captchaModes": {
           "inherit": "沿用主站",
           "turnstile": "自有 Turnstile",
-          "image": "图片验证码",
-          "none": "关闭验证码"
+          "image": "图片验证码"
         },
         "fields": {
           "siteName": "站点名称",
