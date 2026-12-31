@@ -18,6 +18,7 @@ import (
 	memberlevelapp "github.com/dujiao-next/internal/modules/memberlevel/application"
 	promotionapp "github.com/dujiao-next/internal/modules/promotion/application"
 	promotiondomain "github.com/dujiao-next/internal/modules/promotion/domain"
+	settingsintegration "github.com/dujiao-next/internal/modules/settings/schema/integration"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/jsonslice"
 	"github.com/dujiao-next/internal/shared/money"
@@ -364,6 +365,9 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		}
 	}
 
+	if err := s.checkUpstreamProfit(plans); err != nil {
+		return nil, err
+	}
 	totalAmount := decimal.Zero
 	for i := range plans {
 		plan := &plans[i]
@@ -396,6 +400,50 @@ func (s *OrderService) buildOrderResult(input orderCreateParams) (*orderBuildRes
 		MemberLevelID:           memberLevelIDSnapshot,
 		AppliedCoupon:           appliedCoupon,
 	}, nil
+}
+
+// 每个上游子单独立计算，不允许其他商品的利润抵消亏损。固定费用按子单保守估算。
+func allowsUpstreamProfit(cfg settingsintegration.UpstreamSyncConfig, revenue, unitCost decimal.Decimal, quantity int) bool {
+	if !cfg.ValidProfitGuard() || !revenue.IsPositive() || !unitCost.IsPositive() || quantity < 1 {
+		return false
+	}
+	variableFee := revenue.Mul(decimal.New(int64(cfg.EstimatedFeeBPS), -4)).RoundCeil(2)
+	fee := variableFee.Add(decimal.New(int64(cfg.EstimatedFixedFeeCents), -2))
+	profit := revenue.Sub(fee).Sub(unitCost.Mul(decimal.NewFromInt(int64(quantity))))
+	marginFloor := revenue.Mul(decimal.New(int64(cfg.MinMarginBPS), -4))
+	return profit.GreaterThanOrEqual(decimal.New(int64(cfg.MinProfitCents), -2)) && profit.GreaterThanOrEqual(marginFloor)
+}
+
+func (s *OrderService) checkUpstreamProfit(plans []childOrderPlan) error {
+	var cfg settingsintegration.UpstreamSyncConfig
+	loaded := false
+	for i := range plans {
+		p := &plans[i]
+		if p.Item.FulfillmentType != constants.FulfillmentTypeUpstream {
+			continue
+		}
+		if !loaded {
+			var err error
+			cfg, err = s.settingService.GetUpstreamSyncConfig("")
+			if err != nil {
+				return err
+			}
+			if !cfg.ProfitGuardEnabled {
+				return nil
+			}
+			loaded = true
+		}
+		// 库存兜底同步可能刚刚修改了成本，不能复用同步前的 SKU 快照。
+		sku, err := resolveProductOrderSKU(s.productSKURepo, p.Product, p.SKU.ID)
+		if err != nil {
+			return err
+		}
+		p.Item.CostPrice = sku.CostPriceAmount
+		if !allowsUpstreamProfit(cfg, p.TotalAmount.Sub(p.CouponDiscount).Round(2), p.Item.CostPrice.Decimal, p.Item.Quantity) {
+			return ErrProductNotAvailable
+		}
+	}
+	return nil
 }
 
 func normalizeGuestEmail(raw string) (string, error) {
