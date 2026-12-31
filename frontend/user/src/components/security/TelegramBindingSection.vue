@@ -60,11 +60,9 @@
     </div>
 
     <div v-else class="mt-4 space-y-3">
-      <p class="text-xs text-muted-foreground">
+      <p v-if="telegramEnabled" class="text-xs text-muted-foreground">
         {{
-          telegramEnabled
-            ? (showMiniAppBindAction ? t('personalCenter.security.telegramMiniAppBindHint') : t('personalCenter.security.telegramUnboundTip'))
-            : t('personalCenter.security.telegramDisabledTip')
+          showMiniAppBindAction ? t('personalCenter.security.telegramMiniAppBindHint') : t('personalCenter.security.telegramUnboundTip')
         }}
       </p>
       <Button

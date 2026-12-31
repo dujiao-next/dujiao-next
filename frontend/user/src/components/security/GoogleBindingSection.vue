@@ -53,13 +53,11 @@
     </div>
 
     <div v-else class="mt-4 space-y-3">
-      <p class="text-xs text-muted-foreground">
+      <p v-if="googleEnabled" class="text-xs text-muted-foreground">
         {{
-          !googleEnabled
-            ? t('personalCenter.security.googleDisabledTip')
-            : isTelegramMiniApp
-              ? t('personalCenter.security.googleMiniAppUnavailable')
-              : t('personalCenter.security.googleUnboundTip')
+          isTelegramMiniApp
+            ? t('personalCenter.security.googleMiniAppUnavailable')
+            : t('personalCenter.security.googleUnboundTip')
         }}
       </p>
       <GoogleIdentityButton
