@@ -233,7 +233,14 @@ func CreatePayment(ctx context.Context, cfg *Config, input CreateInput) (*Create
 		}
 	}
 
-	respBody, statusCode, err := doFormRequest(ctx, cfg, http.MethodPost, "/v1/checkout/sessions", form)
+	const checkoutPath = "/v1/checkout/sessions"
+	respBody, statusCode, err := doFormRequest(ctx, cfg, http.MethodPost, checkoutPath, form)
+	// 新版 Checkout 拒绝旧参数时仅替换字段名重试一次，保留商户指定的支付方式。
+	if err == nil && statusCode == http.StatusBadRequest && len(cfg.PaymentMethodTypes) > 0 && requiresAllowedPaymentMethods(respBody) {
+		form["allowed_payment_method_types[]"] = form["payment_method_types[]"]
+		form.Del("payment_method_types[]")
+		respBody, statusCode, err = doFormRequest(ctx, cfg, http.MethodPost, checkoutPath, form)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -256,6 +263,17 @@ func CreatePayment(ctx context.Context, cfg *Config, input CreateInput) (*Create
 		return nil, fmt.Errorf("%w: missing session id or url", ErrResponseInvalid)
 	}
 	return result, nil
+}
+
+func requiresAllowedPaymentMethods(body []byte) bool {
+	raw, err := decodeRawMap(body)
+	if err != nil {
+		return false
+	}
+	detail := readMap(raw, "error")
+	return readString(detail, "type") == "invalid_request_error" &&
+		readString(detail, "param") == "payment_method_types" &&
+		strings.Contains(readString(detail, "message"), "allowed_payment_method_types")
 }
 
 // QueryPayment 按 provider_ref 查询 Stripe 支付状态。
