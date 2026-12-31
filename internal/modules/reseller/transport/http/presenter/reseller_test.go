@@ -133,3 +133,51 @@ func TestResellerWithdrawRespKeepsActualAmountTwoDecimals(t *testing.T) {
 		t.Fatalf("unexpected withdraw response: %+v", resp)
 	}
 }
+
+func TestResellerSiteConfigRespMasksCaptchaSecret(t *testing.T) {
+	row := &resellerdomain.SiteConfig{
+		ID:       12,
+		SiteName: "Captcha Store",
+		CaptchaJSON: jsonmap.JSON{
+			"mode": "turnstile",
+			"turnstile": jsonmap.JSON{
+				"site_key":   "site-key-1",
+				"secret_key": "encrypted-secret",
+			},
+		},
+	}
+	resp := NewResellerSiteConfigResp(row)
+	if resp == nil || resp.Captcha == nil {
+		t.Fatalf("expected captcha in response")
+	}
+	if resp.Captcha["mode"] != "turnstile" {
+		t.Fatalf("unexpected mode: %#v", resp.Captcha["mode"])
+	}
+	turnstile, _ := resp.Captcha["turnstile"].(jsonmap.JSON)
+	if turnstile == nil {
+		t.Fatalf("expected turnstile block, got %#v", resp.Captcha)
+	}
+	if turnstile["site_key"] != "site-key-1" || turnstile["secret_key"] != "" || turnstile["has_secret"] != true {
+		t.Fatalf("secret must be masked, got %#v", turnstile)
+	}
+
+	defaultResp := NewAdminResellerSiteConfigResp(&resellerdomain.SiteConfig{ID: 13, ResellerID: 3})
+	if defaultResp.Captcha["mode"] != "inherit" {
+		t.Fatalf("expected default inherit mode, got %#v", defaultResp.Captcha)
+	}
+}
+
+func TestResellerSiteConfigFieldErrorKeyMapsCaptchaFields(t *testing.T) {
+	cases := map[string]string{
+		"captcha_mode":       "error.reseller_captcha_mode_invalid",
+		"captcha_site_key":   "error.reseller_captcha_site_key_invalid",
+		"captcha_secret_key": "error.reseller_captcha_secret_key_invalid",
+		"support_url":        "error.reseller_support_url_invalid",
+		"unknown_field":      "error.bad_request",
+	}
+	for field, want := range cases {
+		if got := ResellerSiteConfigFieldErrorKey(field); got != want {
+			t.Fatalf("field %q: got key %q want %q", field, got, want)
+		}
+	}
+}

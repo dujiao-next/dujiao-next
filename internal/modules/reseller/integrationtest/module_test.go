@@ -22,6 +22,8 @@ type (
 	ResellerProductSettingUserListInput = resellermodule.ProductSettingUserListInput
 	ResellerProductSettingPreviewItem   = resellermodule.ProductSettingPreviewItem
 	ResellerSiteConfigInput             = resellermodule.ResellerSiteConfigInput
+	ResellerCaptchaInput                = resellermodule.ResellerCaptchaInput
+	ResellerCaptchaTurnstileInput       = resellermodule.ResellerCaptchaTurnstileInput
 	ResellerAnnouncementInput           = resellermodule.ResellerAnnouncementInput
 	ResellerSupportInput                = resellermodule.ResellerSupportInput
 	ResellerSEOInput                    = resellermodule.ResellerSEOInput
@@ -59,7 +61,7 @@ func NewResellerProductSettingService(
 }
 
 func NewResellerSiteConfigService(store *resellergormstore.Store) *resellermodule.SiteConfigService {
-	return resellermodule.NewSiteConfigService(store)
+	return resellermodule.NewSiteConfigService(store, "test-secret")
 }
 
 func NewResellerOrderService(store *resellergormstore.Store) *resellermodule.OrderQueryService {

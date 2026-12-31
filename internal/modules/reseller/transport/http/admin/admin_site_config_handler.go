@@ -50,6 +50,7 @@ type adminSiteConfigRequest struct {
 	SEO          resellermodule.ResellerSEOInput          `json:"seo"`
 	FooterLinks  []resellermodule.ResellerFooterLinkInput `json:"footer_links"`
 	NavConfig    resellermodule.ResellerNavConfigInput    `json:"nav_config"`
+	Captcha      resellermodule.ResellerCaptchaInput      `json:"captcha"`
 }
 
 func (req adminSiteConfigRequest) toInput() resellermodule.ResellerSiteConfigInput {
@@ -62,6 +63,7 @@ func (req adminSiteConfigRequest) toInput() resellermodule.ResellerSiteConfigInp
 		SEO:          req.SEO,
 		FooterLinks:  req.FooterLinks,
 		NavConfig:    req.NavConfig,
+		Captcha:      req.Captcha,
 	}
 }
 
@@ -135,7 +137,7 @@ func (h *AdminSiteConfigHandler) UpdateSiteConfig(c *gin.Context) {
 		"reseller_id":    resellerID,
 		"config_id":      row.ID,
 		"site_name":      row.SiteName,
-		"changed_fields": []string{"site_name", "logo", "favicon", "announcement", "support", "seo", "footer_links", "nav_config"},
+		"changed_fields": []string{"site_name", "logo", "favicon", "announcement", "support", "seo", "footer_links", "nav_config", "captcha"},
 		"source":         "admin",
 	})
 	response.Success(c, dto.NewAdminResellerSiteConfigResp(row))

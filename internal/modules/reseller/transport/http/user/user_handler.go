@@ -63,6 +63,7 @@ type siteConfigRequest struct {
 	SEO          resellermodule.ResellerSEOInput          `json:"seo"`
 	FooterLinks  []resellermodule.ResellerFooterLinkInput `json:"footer_links"`
 	NavConfig    resellermodule.ResellerNavConfigInput    `json:"nav_config"`
+	Captcha      resellermodule.ResellerCaptchaInput      `json:"captcha"`
 }
 
 func (req siteConfigRequest) toInput() resellermodule.ResellerSiteConfigInput {
@@ -75,6 +76,7 @@ func (req siteConfigRequest) toInput() resellermodule.ResellerSiteConfigInput {
 		SEO:          req.SEO,
 		FooterLinks:  req.FooterLinks,
 		NavConfig:    req.NavConfig,
+		Captcha:      req.Captcha,
 	}
 }
 
@@ -198,7 +200,7 @@ func (h *UserHandler) UpdateSiteConfig(c *gin.Context) {
 	if err != nil {
 		var fieldErr *resellermodule.ResellerSiteConfigFieldError
 		if errors.As(err, &fieldErr) {
-			ginutil.RespondError(c, response.CodeBadRequest, siteConfigFieldErrorKey(fieldErr.Field), nil)
+			ginutil.RespondError(c, response.CodeBadRequest, dto.ResellerSiteConfigFieldErrorKey(fieldErr.Field), nil)
 			return
 		}
 		respondUserManagementError(c, err, "error.save_failed")

@@ -1,6 +1,7 @@
 package adminauthhttp
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -46,7 +47,7 @@ func (e WeakPasswordError) Args() []interface{} { return e.args }
 
 // CaptchaVerifier 是登录端点所需的验证码端口。
 type CaptchaVerifier interface {
-	Verify(scene string, payload captchahttp.CaptchaPayloadRequest, clientIP string) error
+	Verify(ctx context.Context, scene string, payload captchahttp.CaptchaPayloadRequest, clientIP string) error
 }
 
 // LoginAuthService 是管理员登录、改密与会话续期端口。
@@ -100,7 +101,7 @@ func (h *AdminLoginHandler) AdminLogin(c *gin.Context) {
 	}
 
 	if h.captcha != nil {
-		if captchaErr := h.captcha.Verify(constants.CaptchaSceneLogin, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
+		if captchaErr := h.captcha.Verify(c.Request.Context(), constants.CaptchaSceneLogin, req.CaptchaPayload, c.ClientIP()); captchaErr != nil {
 			switch {
 			case errors.Is(captchaErr, captcha.ErrRequired):
 				ginutil.RespondError(c, response.CodeBadRequest, "error.captcha_required", nil)

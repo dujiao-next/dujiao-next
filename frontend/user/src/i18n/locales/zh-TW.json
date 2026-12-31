@@ -752,7 +752,8 @@
           "brand": "品牌基礎",
           "support": "客服聯絡方式",
           "seo": "SEO 資訊",
-          "announcement": "站點公告"
+          "announcement": "站點公告",
+          "captcha": "驗證碼"
         },
         "descriptions": {
           "brand": "設定站點名稱、Logo 與瀏覽器圖示",
@@ -760,7 +761,8 @@
           "seo": "搜尋引擎與社交分享資訊，可分語言填寫",
           "announcement": "訪客進入分銷站首頁時以彈窗展示的公告",
           "footer": "展示在頁面底部的自訂連結",
-          "nav": "控制頂部導航中各入口的顯示"
+          "nav": "控制頂部導航中各入口的顯示",
+          "captcha": "為分銷站選擇驗證碼方式，或使用獨立站點的 Turnstile 憑證"
         },
         "tabs": {
           "brand": "品牌",
@@ -770,7 +772,9 @@
           "content": "內容",
           "contentDescription": "公告與 SEO",
           "navigation": "導航",
-          "navigationDescription": "頁腳與導覽"
+          "navigationDescription": "頁腳與導覽",
+          "captcha": "驗證碼",
+          "captchaDescription": "驗證方式"
         },
         "nav": {
           "blog": "部落格",
@@ -826,6 +830,12 @@
           "addLink": "新增連結",
           "remove": "移除"
         },
+        "captchaModeHint": "沿用主站表示使用主站配置；獨立 Turnstile 可填寫自己 Cloudflare 帳號建立的 Site Key 與 Secret Key",
+        "captchaModes": {
+          "inherit": "沿用主站",
+          "turnstile": "自有 Turnstile",
+          "image": "圖片驗證碼"
+        },
         "fields": {
           "siteName": "站點名稱",
           "logo": "Logo 地址",
@@ -844,7 +854,11 @@
           "ogImage": "分享圖地址",
           "footerLinks": "頁腳連結",
           "linkName": "連結名稱",
-          "navVisibility": "導航顯示"
+          "navVisibility": "導航顯示",
+          "captchaMode": "驗證方式",
+          "turnstileSiteKey": "Turnstile Site Key",
+          "turnstileSecretKey": "Turnstile Secret Key",
+          "turnstileSecretKeep": "留空則保留已儲存的 Secret Key"
         }
       },
       "productSettings": {

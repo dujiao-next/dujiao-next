@@ -752,7 +752,8 @@
           "brand": "Branding",
           "support": "Support Contacts",
           "seo": "SEO",
-          "announcement": "Announcement"
+          "announcement": "Announcement",
+          "captcha": "Captcha"
         },
         "descriptions": {
           "brand": "Set the site name, logo, and browser favicon",
@@ -760,7 +761,8 @@
           "seo": "Search engine and social sharing info, per language",
           "announcement": "An announcement shown to visitors in a popup on the storefront home page",
           "footer": "Custom links shown in the page footer",
-          "nav": "Control which entries appear in the top navigation"
+          "nav": "Control which entries appear in the top navigation",
+          "captcha": "Choose the captcha mode for your storefront, or use your own Turnstile credentials"
         },
         "tabs": {
           "brand": "Brand",
@@ -770,7 +772,9 @@
           "content": "Content",
           "contentDescription": "Announcement and SEO",
           "navigation": "Navigation",
-          "navigationDescription": "Footer and navigation"
+          "navigationDescription": "Footer and navigation",
+          "captcha": "Captcha",
+          "captchaDescription": "Captcha mode"
         },
         "nav": {
           "blog": "Blog",
@@ -826,6 +830,12 @@
           "addLink": "Add Link",
           "remove": "Remove"
         },
+        "captchaModeHint": "Inherit uses the main site config; Own Turnstile lets you enter the Site Key and Secret Key from your own Cloudflare account",
+        "captchaModes": {
+          "inherit": "Inherit main site",
+          "turnstile": "Own Turnstile",
+          "image": "Image captcha"
+        },
         "fields": {
           "siteName": "Site Name",
           "logo": "Logo URL",
@@ -844,7 +854,11 @@
           "ogImage": "Share Image URL",
           "footerLinks": "Footer Links",
           "linkName": "Link Name",
-          "navVisibility": "Navigation Visibility"
+          "navVisibility": "Navigation Visibility",
+          "captchaMode": "Captcha Mode",
+          "turnstileSiteKey": "Turnstile Site Key",
+          "turnstileSecretKey": "Turnstile Secret Key",
+          "turnstileSecretKeep": "Leave blank to keep the saved Secret Key"
         }
       },
       "productSettings": {

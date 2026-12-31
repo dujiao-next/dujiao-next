@@ -39,6 +39,7 @@ type SiteConfig struct {
 	FooterLinksJSON  jsonmap.JSON `gorm:"type:json" json:"footer_links_json"`
 	NavConfigJSON    jsonmap.JSON `gorm:"type:json" json:"nav_config_json"`
 	ThemeJSON        jsonmap.JSON `gorm:"type:json" json:"theme_json"`
+	CaptchaJSON      jsonmap.JSON `gorm:"type:json" json:"captcha_json"`
 	CreatedAt        time.Time    `gorm:"index" json:"created_at"`
 	UpdatedAt        time.Time    `gorm:"index" json:"updated_at"`
 	DeletedAt        *time.Time   `gorm:"index" json:"-"`

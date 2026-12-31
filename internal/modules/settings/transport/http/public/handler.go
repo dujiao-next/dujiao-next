@@ -47,7 +47,7 @@ type PaymentChannels interface {
 
 // CaptchaPublic 公开验证码配置端口。
 type CaptchaPublic interface {
-	GetPublicSetting() (jsonmap.JSON, error)
+	GetPublicSetting(ctx context.Context) (jsonmap.JSON, error)
 }
 
 // TelegramAuthPublic Telegram 登录公开配置端口。
@@ -171,7 +171,7 @@ func (h *Handler) GetConfig(c *gin.Context) {
 	}
 
 	if h.captcha != nil {
-		publicCaptcha, captchaErr := h.captcha.GetPublicSetting()
+		publicCaptcha, captchaErr := h.captcha.GetPublicSetting(c.Request.Context())
 		if captchaErr != nil {
 			ginutil.RespondError(c, response.CodeInternal, "error.config_fetch_failed", captchaErr)
 			return

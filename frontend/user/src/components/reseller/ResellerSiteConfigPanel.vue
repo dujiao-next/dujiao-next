@@ -337,6 +337,53 @@
           </div>
       </section>
         </div>
+
+        <div v-show="activeSection === 'captcha'" class="mt-0">
+      <!-- 验证码 -->
+      <section class="rounded-2xl border bg-card p-4 sm:p-5">
+        <div class="mb-4 flex items-center gap-3">
+          <span class="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <ShieldCheck class="h-4 w-4" />
+          </span>
+          <div>
+            <h3 class="text-base font-bold text-foreground">{{ t('personalCenter.reseller.siteConfig.sections.captcha') }}</h3>
+            <p class="text-xs text-muted-foreground">{{ t('personalCenter.reseller.siteConfig.descriptions.captcha') }}</p>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <label class="block">
+            <span class="mb-2 block text-sm font-medium text-muted-foreground">{{ t('personalCenter.reseller.siteConfig.fields.captchaMode') }}</span>
+            <Select v-model="form.captcha!.mode">
+              <SelectTrigger class="h-11">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="opt in captchaModeOptions" :key="opt.value" :value="opt.value">
+                  {{ t(opt.label) }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <p class="mt-1.5 text-xs text-muted-foreground/80">{{ t('personalCenter.reseller.siteConfig.captchaModeHint') }}</p>
+          </label>
+          <template v-if="form.captcha!.mode === 'turnstile'">
+            <label class="block">
+              <span class="mb-2 block text-sm font-medium text-muted-foreground">{{ t('personalCenter.reseller.siteConfig.fields.turnstileSiteKey') }}</span>
+              <Input v-model.trim="form.captcha!.turnstile.site_key" type="text" maxlength="200" autocomplete="off" />
+            </label>
+            <label class="block">
+              <span class="mb-2 block text-sm font-medium text-muted-foreground">{{ t('personalCenter.reseller.siteConfig.fields.turnstileSecretKey') }}</span>
+              <Input
+                v-model.trim="form.captcha!.turnstile.secret_key"
+                type="password"
+                maxlength="200"
+                autocomplete="new-password"
+                :placeholder="captchaHasSecret ? t('personalCenter.reseller.siteConfig.fields.turnstileSecretKeep') : ''"
+              />
+            </label>
+          </template>
+        </div>
+      </section>
+        </div>
       </div>
 
       <!-- 保存栏 -->
@@ -370,6 +417,7 @@ import {
     RotateCcw,
     Search,
     Send,
+    ShieldCheck,
     Store,
     Trash2,
 } from 'lucide-vue-next'
@@ -419,7 +467,7 @@ const builtinNavKeys = ['blog', 'notice', 'about']
 const localeLabels: Record<string, string> = { 'zh-CN': '简体', 'zh-TW': '繁體', 'en-US': 'EN' }
 
 type SiteConfigSection = {
-    value: 'brand' | 'support' | 'content' | 'navigation'
+    value: 'brand' | 'support' | 'content' | 'navigation' | 'captcha'
     label: string
     description: string
     icon: Component
@@ -449,6 +497,12 @@ const siteConfigSections = computed<SiteConfigSection[]>(() => [
         label: t('personalCenter.reseller.siteConfig.tabs.navigation'),
         description: t('personalCenter.reseller.siteConfig.tabs.navigationDescription'),
         icon: Compass,
+    },
+    {
+        value: 'captcha',
+        label: t('personalCenter.reseller.siteConfig.tabs.captcha'),
+        description: t('personalCenter.reseller.siteConfig.tabs.captchaDescription'),
+        icon: ShieldCheck,
     },
 ])
 
@@ -489,6 +543,16 @@ const announcementTypeOptions = [
     },
 ]
 
+// 分销商前台不提供「关闭验证码」：分销子站与主站共享登录、发码、礼品卡、游客下单等接口，
+// 允许自助关闭会成为绕过验证码的入口；需要关闭只能由管理后台设置。
+const captchaModeOptions = [
+    { value: 'inherit', label: 'personalCenter.reseller.siteConfig.captchaModes.inherit' },
+    { value: 'turnstile', label: 'personalCenter.reseller.siteConfig.captchaModes.turnstile' },
+    { value: 'image', label: 'personalCenter.reseller.siteConfig.captchaModes.image' },
+]
+
+let captchaHasSecret = ref(false)
+
 const createBlankForm = (): ResellerSiteConfigPayload => ({
     site_name: '',
     logo: '',
@@ -515,6 +579,10 @@ const createBlankForm = (): ResellerSiteConfigPayload => ({
     nav_config: {
         builtin: { blog: true, notice: true, about: true },
         custom_items: [],
+    },
+    captcha: {
+        mode: 'inherit',
+        turnstile: { site_key: '', secret_key: '' },
     },
 })
 
@@ -570,6 +638,14 @@ const assignForm = (config?: ResellerSiteConfigData) => {
             builtin: { blog: true, notice: true, about: true, ...(config.nav_config?.builtin || {}) },
             custom_items: normalizeFooterLinksForForm(config.nav_config?.custom_items),
         }
+        next.captcha = {
+            mode: config.captcha?.mode || 'inherit',
+            turnstile: {
+                site_key: config.captcha?.turnstile?.site_key || '',
+                secret_key: '',
+            },
+        }
+        captchaHasSecret.value = config.captcha?.turnstile?.has_secret === true
     }
     Object.assign(form, next)
     baseline.value = JSON.stringify(form)

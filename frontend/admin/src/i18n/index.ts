@@ -4230,6 +4230,7 @@ const messages = {
             seo: 'SEO',
             footer: '页脚链接',
             nav: '导航',
+            captcha: '验证码',
           },
         },
         announcementTypes: {
@@ -4237,6 +4238,13 @@ const messages = {
           success: '成功',
           warning: '警告',
         },
+      captchaModeHint: '沿用主站表示使用主站配置；独立 Turnstile 可填写分销商自己 Cloudflare 账号创建的 Site Key 与 Secret Key',
+      captchaModes: {
+        inherit: '沿用主站',
+        turnstile: '自有 Turnstile',
+        image: '图片验证码',
+        none: '关闭验证码'
+      },
         fields: {
           siteName: '站点名',
           logo: 'Logo 地址',
@@ -4255,6 +4263,10 @@ const messages = {
           ogImage: '分享图',
           linkName: '链接名称',
           linkUrl: '链接地址',
+          captchaMode: '验证方式',
+          turnstileSiteKey: 'Turnstile Site Key',
+          turnstileSecretKey: 'Turnstile Secret Key',
+          turnstileSecretKeep: '留空则保留已保存的 Secret Key',
         },
         navItems: {
           blog: '文章',
@@ -9014,6 +9026,7 @@ const messages = {
             seo: 'SEO',
             footer: '頁腳連結',
             nav: '導覽',
+            captcha: '驗證碼',
           },
         },
         announcementTypes: {
@@ -9021,6 +9034,13 @@ const messages = {
           success: '成功',
           warning: '警告',
         },
+      captchaModeHint: '沿用主站表示使用主站配置；獨立 Turnstile 可填寫分銷商自己 Cloudflare 帳號建立的 Site Key 與 Secret Key',
+      captchaModes: {
+        inherit: '沿用主站',
+        turnstile: '自有 Turnstile',
+        image: '圖片驗證碼',
+        none: '關閉驗證碼'
+      },
         fields: {
           siteName: '站點名',
           logo: 'Logo 地址',
@@ -9039,6 +9059,10 @@ const messages = {
           ogImage: '分享圖',
           linkName: '連結名稱',
           linkUrl: '連結地址',
+          captchaMode: '驗證方式',
+          turnstileSiteKey: 'Turnstile Site Key',
+          turnstileSecretKey: 'Turnstile Secret Key',
+          turnstileSecretKeep: '留空則保留已儲存的 Secret Key',
         },
         navItems: {
           blog: '文章',
@@ -13798,6 +13822,7 @@ const messages = {
             seo: 'SEO',
             footer: 'Footer Links',
             nav: 'Navigation',
+            captcha: 'Captcha',
           },
         },
         announcementTypes: {
@@ -13805,6 +13830,13 @@ const messages = {
           success: 'Success',
           warning: 'Warning',
         },
+      captchaModeHint: 'Inherit uses the main site config; Own Turnstile lets the reseller enter the Site Key and Secret Key from their own Cloudflare account',
+      captchaModes: {
+        inherit: 'Inherit main site',
+        turnstile: 'Own Turnstile',
+        image: 'Image captcha',
+        none: 'Disabled'
+      },
         fields: {
           siteName: 'Site Name',
           logo: 'Logo URL',
@@ -13823,6 +13855,10 @@ const messages = {
           ogImage: 'Share Image',
           linkName: 'Link Name',
           linkUrl: 'Link URL',
+          captchaMode: 'Captcha Mode',
+          turnstileSiteKey: 'Turnstile Site Key',
+          turnstileSecretKey: 'Turnstile Secret Key',
+          turnstileSecretKeep: 'Leave blank to keep the saved Secret Key',
         },
         navItems: {
           blog: 'Blog',

@@ -40,25 +40,6 @@ func respondUserManagementError(c *gin.Context, err error, fallbackKey string) {
 	ginutil.RespondError(c, response.CodeInternal, fallbackKey, err)
 }
 
-func siteConfigFieldErrorKey(field string) string {
-	switch field {
-	case "support_telegram":
-		return "error.reseller_support_telegram_invalid"
-	case "support_whatsapp":
-		return "error.reseller_support_whatsapp_invalid"
-	case "support_email":
-		return "error.reseller_support_email_invalid"
-	case "support_url":
-		return "error.reseller_support_url_invalid"
-	case "image":
-		return "error.reseller_image_invalid"
-	case "link":
-		return "error.reseller_link_invalid"
-	default:
-		return "error.bad_request"
-	}
-}
-
 type uploadValidationMarker interface {
 	UploadValidationError()
 }

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/dujiao-next/internal/i18n"
 	reportingdomain "github.com/dujiao-next/internal/modules/reporting/domain"
 	resellermodule "github.com/dujiao-next/internal/modules/reseller/application"
 	"github.com/dujiao-next/internal/platform/http/response"
@@ -81,5 +82,40 @@ func TestAdminOperationsHandlerFinanceMapsInvalidRange(t *testing.T) {
 	}
 	if resp.StatusCode != response.CodeBadRequest {
 		t.Fatalf("expected bad request for invalid range, got %+v body=%s", resp, w.Body.String())
+	}
+}
+
+func TestRespondAdminManagementErrorMapsSiteConfigFieldError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cases := map[string]string{
+		"captcha_mode":       "error.reseller_captcha_mode_invalid",
+		"captcha_site_key":   "error.reseller_captcha_site_key_invalid",
+		"captcha_secret_key": "error.reseller_captcha_secret_key_invalid",
+	}
+	for field, wantKey := range cases {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPut, "/admin/resellers/site-configs/1", nil)
+
+		respondAdminManagementError(c, &resellermodule.ResellerSiteConfigFieldError{Field: field})
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("field %q: http status want 200 got %d body=%s", field, w.Code, w.Body.String())
+		}
+		var payload struct {
+			StatusCode int    `json:"status_code"`
+			Msg        string `json:"msg"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("field %q: unmarshal failed: %v", field, err)
+		}
+		if payload.StatusCode != response.CodeBadRequest {
+			t.Fatalf("field %q: status_code want %d got %d body=%s", field, response.CodeBadRequest, payload.StatusCode, w.Body.String())
+		}
+		wantMsg := i18n.T(i18n.ResolveLocale(c), wantKey)
+		if payload.Msg != wantMsg {
+			t.Fatalf("field %q: msg got %q want %q", field, payload.Msg, wantMsg)
+		}
 	}
 }

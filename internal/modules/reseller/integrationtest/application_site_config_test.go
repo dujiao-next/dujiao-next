@@ -268,3 +268,167 @@ func resellerSiteConfigTestMap(value interface{}) map[string]interface{} {
 		return nil
 	}
 }
+
+func TestResellerSiteConfigCaptchaTurnstileEncryptsAndDecrypts(t *testing.T) {
+	db := openResellerManagementServiceTestDB(t)
+	repo := resellergormstore.New(db)
+	user := seedResellerManagementUser(t, db, "site-config-captcha@example.test")
+	profile := resellerdomain.Profile{UserID: user.ID, Status: resellerdomain.ProfileStatusActive, SettlementStatus: resellerdomain.SettlementStatusNormal}
+	if err := db.Create(&profile).Error; err != nil {
+		t.Fatalf("create profile failed: %v", err)
+	}
+	svc := NewResellerSiteConfigService(repo)
+	row, err := svc.UpdateUserSiteConfig(context.Background(), user.ID, ResellerSiteConfigInput{
+		SiteName: "Captcha Store",
+		Captcha: ResellerCaptchaInput{
+			Mode:      "turnstile",
+			Turnstile: ResellerCaptchaTurnstileInput{SiteKey: "reseller-site-key", SecretKey: "reseller-secret"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("update site config failed: %v", err)
+	}
+	stored, _ := row.CaptchaJSON["turnstile"].(jsonmap.JSON)
+	if stored == nil {
+		t.Fatalf("expected turnstile config stored, got %#v", row.CaptchaJSON)
+	}
+	if stored["secret_key"] == "reseller-secret" {
+		t.Fatalf("secret key must be encrypted at rest")
+	}
+
+	runtime, err := svc.GetResellerCaptchaRuntime(profile.ID)
+	if err != nil || runtime == nil {
+		t.Fatalf("load runtime failed: %v", err)
+	}
+	if runtime.Mode != "turnstile" || runtime.TurnstileSiteKey != "reseller-site-key" || runtime.TurnstileSecretKey != "reseller-secret" {
+		t.Fatalf("unexpected runtime config: %+v", runtime)
+	}
+
+	// SecretKey 留空时应保留已存密文。
+	if _, err := svc.UpdateUserSiteConfig(context.Background(), user.ID, ResellerSiteConfigInput{
+		SiteName: "Captcha Store",
+		Captcha: ResellerCaptchaInput{
+			Mode:      "turnstile",
+			Turnstile: ResellerCaptchaTurnstileInput{SiteKey: "reseller-site-key", SecretKey: ""},
+		},
+	}); err != nil {
+		t.Fatalf("update with blank secret failed: %v", err)
+	}
+	runtime, err = svc.GetResellerCaptchaRuntime(profile.ID)
+	if err != nil || runtime == nil || runtime.TurnstileSecretKey != "reseller-secret" {
+		t.Fatalf("blank secret must keep existing secret, got %+v err=%v", runtime, err)
+	}
+}
+
+func TestResellerSiteConfigCaptchaValidation(t *testing.T) {
+	db := openResellerManagementServiceTestDB(t)
+	repo := resellergormstore.New(db)
+	user := seedResellerManagementUser(t, db, "site-config-captcha-invalid@example.test")
+	profile := resellerdomain.Profile{UserID: user.ID, Status: resellerdomain.ProfileStatusActive, SettlementStatus: resellerdomain.SettlementStatusNormal}
+	if err := db.Create(&profile).Error; err != nil {
+		t.Fatalf("create profile failed: %v", err)
+	}
+	svc := NewResellerSiteConfigService(repo)
+
+	cases := []struct {
+		name  string
+		input ResellerCaptchaInput
+		field string
+	}{
+		{name: "invalid mode", input: ResellerCaptchaInput{Mode: "recaptcha"}, field: "captcha_mode"},
+		{name: "reseller cannot disable captcha", input: ResellerCaptchaInput{Mode: "none"}, field: "captcha_mode"},
+		{name: "missing site key", input: ResellerCaptchaInput{Mode: "turnstile", Turnstile: ResellerCaptchaTurnstileInput{SecretKey: "secret"}}, field: "captcha_site_key"},
+		{name: "missing secret", input: ResellerCaptchaInput{Mode: "turnstile", Turnstile: ResellerCaptchaTurnstileInput{SiteKey: "key"}}, field: "captcha_secret_key"},
+	}
+	for _, tc := range cases {
+		_, err := svc.UpdateUserSiteConfig(context.Background(), user.ID, ResellerSiteConfigInput{SiteName: "Store", Captcha: tc.input})
+		var fieldErr *ResellerSiteConfigFieldError
+		if !errors.As(err, &fieldErr) || fieldErr.Field != tc.field {
+			t.Fatalf("%s: expected field error %q, got %v", tc.name, tc.field, err)
+		}
+	}
+
+	// 未配置时默认 inherit，运行时应返回 nil 表示沿用全局。
+	runtime, err := svc.GetResellerCaptchaRuntime(profile.ID)
+	if err != nil || runtime != nil {
+		t.Fatalf("expected inherit runtime nil, got %+v err=%v", runtime, err)
+	}
+}
+
+func TestResellerSiteConfigCaptchaSiteKeyIsNotRestoredWhenCleared(t *testing.T) {
+	db := openResellerManagementServiceTestDB(t)
+	repo := resellergormstore.New(db)
+	user := seedResellerManagementUser(t, db, "site-config-captcha-cleared@example.test")
+	profile := resellerdomain.Profile{UserID: user.ID, Status: resellerdomain.ProfileStatusActive, SettlementStatus: resellerdomain.SettlementStatusNormal}
+	if err := db.Create(&profile).Error; err != nil {
+		t.Fatalf("create profile failed: %v", err)
+	}
+	svc := NewResellerSiteConfigService(repo)
+	if _, err := svc.UpdateUserSiteConfig(context.Background(), user.ID, ResellerSiteConfigInput{
+		SiteName: "Captcha Store",
+		Captcha: ResellerCaptchaInput{
+			Mode:      "turnstile",
+			Turnstile: ResellerCaptchaTurnstileInput{SiteKey: "reseller-site-key", SecretKey: "reseller-secret"},
+		},
+	}); err != nil {
+		t.Fatalf("update site config failed: %v", err)
+	}
+
+	// 清空 site_key 并以 turnstile 模式保存必须报字段错误，而不是静默恢复旧值。
+	_, err := svc.UpdateUserSiteConfig(context.Background(), user.ID, ResellerSiteConfigInput{
+		SiteName: "Captcha Store",
+		Captcha: ResellerCaptchaInput{
+			Mode:      "turnstile",
+			Turnstile: ResellerCaptchaTurnstileInput{SiteKey: "", SecretKey: "reseller-secret"},
+		},
+	})
+	var fieldErr *ResellerSiteConfigFieldError
+	if !errors.As(err, &fieldErr) || fieldErr.Field != "captcha_site_key" {
+		t.Fatalf("cleared site key: expected captcha_site_key field error, got %v", err)
+	}
+
+	// 切换到 image 且未提交 site_key 时，明文 site_key 应被清空，密文 Secret 仍保留。
+	row, err := svc.UpdateUserSiteConfig(context.Background(), user.ID, ResellerSiteConfigInput{
+		SiteName: "Captcha Store",
+		Captcha:  ResellerCaptchaInput{Mode: "image"},
+	})
+	if err != nil {
+		t.Fatalf("switch to image failed: %v", err)
+	}
+	stored, _ := row.CaptchaJSON["turnstile"].(jsonmap.JSON)
+	if stored == nil {
+		t.Fatalf("expected stored turnstile block, got %#v", row.CaptchaJSON)
+	}
+	if stored["site_key"] != "" {
+		t.Fatalf("cleared site key must not fall back to old value, got %#v", stored["site_key"])
+	}
+	if stored["secret_key"] == "" || stored["secret_key"] == "reseller-secret" {
+		t.Fatalf("existing encrypted secret must be kept, got %#v", stored["secret_key"])
+	}
+}
+
+func TestResellerSiteConfigCaptchaAdminCanDisableCaptcha(t *testing.T) {
+	db := openResellerManagementServiceTestDB(t)
+	repo := resellergormstore.New(db)
+	user := seedResellerManagementUser(t, db, "site-config-captcha-admin@example.test")
+	profile := resellerdomain.Profile{UserID: user.ID, Status: resellerdomain.ProfileStatusActive, SettlementStatus: resellerdomain.SettlementStatusNormal}
+	if err := db.Create(&profile).Error; err != nil {
+		t.Fatalf("create profile failed: %v", err)
+	}
+	svc := NewResellerSiteConfigService(repo)
+
+	row, err := svc.UpdateAdminSiteConfig(context.Background(), profile.ID, ResellerSiteConfigInput{
+		SiteName: "Admin Managed Store",
+		Captcha:  ResellerCaptchaInput{Mode: "none"},
+	})
+	if err != nil {
+		t.Fatalf("admin disable captcha failed: %v", err)
+	}
+	if row.CaptchaJSON["mode"] != "none" {
+		t.Fatalf("expected mode none, got %#v", row.CaptchaJSON)
+	}
+	runtime, err := svc.GetResellerCaptchaRuntime(profile.ID)
+	if err != nil || runtime == nil || runtime.Mode != "none" {
+		t.Fatalf("expected none runtime, got %+v err=%v", runtime, err)
+	}
+}
