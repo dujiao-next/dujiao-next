@@ -379,7 +379,7 @@ watch(
         </span>
         <template v-else>
           <span class="text-sm font-medium" aria-live="polite">
-            {{ t('admin.orders.deletion.selected', { count: selected.size }) }}
+            {{ t('admin.orders.deletion.selected', { count: selected.size }, selected.size) }}
             <span v-if="otherPageCount" class="text-muted-foreground">
               {{ t('admin.orders.deletion.otherPages', { count: otherPageCount }) }}
             </span>

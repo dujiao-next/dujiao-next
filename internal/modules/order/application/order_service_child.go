@@ -56,10 +56,14 @@ func (s *OrderService) DeleteOrdersPermanently(targets []ordercontract.DeleteTar
 				!order.UpdatedAt.Truncate(time.Microsecond).Equal(target.UpdatedAt.Truncate(time.Microsecond)) {
 				return ordercontract.ErrDeleteChanged
 			}
-			// 已收款但未交付完的订单必须先发货或退款，否则买家付了钱却查不到订单也收不到货。
-			switch order.Status {
-			case constants.OrderStatusPaid, constants.OrderStatusFulfilling, constants.OrderStatusPartiallyDelivered:
+			if !isDeletableOrderStatus(order.Status) {
 				return ordercontract.ErrDeleteUndelivered
+			}
+			// 部分退款会掩盖兄弟子单的交付进度，必须逐笔检查锁定的未软删子单。
+			for _, child := range order.Children {
+				if child.DeletedAt == nil && !isDeletableOrderStatus(child.Status) {
+					return ordercontract.ErrDeleteUndelivered
+				}
 			}
 		}
 		if err := s.releaseDeletedOrderResources(tx, orders); err != nil {
@@ -87,6 +91,17 @@ func (s *OrderService) DeleteOrdersPermanently(targets []ordercontract.DeleteTar
 		logger.Warnw("order_delete_dashboard_cache_failed", "error", err)
 	}
 	return nil
+}
+
+func isDeletableOrderStatus(status string) bool {
+	switch status {
+	case constants.OrderStatusPendingPayment, constants.OrderStatusCanceled,
+		constants.OrderStatusDelivered, constants.OrderStatusCompleted,
+		constants.OrderStatusPartiallyRefunded, constants.OrderStatusRefunded:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *OrderService) releaseDeletedOrderResources(tx ordercontract.Transaction, orders []orderdomain.Order) error {

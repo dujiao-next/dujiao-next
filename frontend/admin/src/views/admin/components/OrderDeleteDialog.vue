@@ -24,12 +24,12 @@ const hasUnpaidStatus = computed(() => props.orders.some(row => ['pending_paymen
   <Dialog :open="true" @update:open="open => { if (!open && !busy) emit('cancel') }">
     <DialogContent class="max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-lg">
       <DialogHeader class="pr-6">
-        <DialogTitle>{{ t('admin.orders.deletion.title', { count: orders.length }) }}</DialogTitle>
+        <DialogTitle>{{ t('admin.orders.deletion.title', { count: orders.length }, orders.length) }}</DialogTitle>
         <DialogDescription>{{ t('admin.orders.deletion.description', { children }) }}</DialogDescription>
       </DialogHeader>
       <div class="space-y-1.5 rounded-lg border border-destructive/25 bg-destructive/5 p-3 text-sm">
         <p v-if="hasPaymentWarning" class="font-semibold text-red-700 dark:text-red-400">{{ t('admin.orders.deletion.paymentWarning') }}</p>
-        <p v-if="paidCount" class="font-medium text-red-700 dark:text-red-400">{{ t('admin.orders.deletion.paid', { count: paidCount }) }}</p>
+        <p v-if="paidCount" class="font-medium text-red-700 dark:text-red-400">{{ t('admin.orders.deletion.paid', { count: paidCount }, paidCount) }}</p>
         <p>{{ t('admin.orders.deletion.warning') }}</p>
         <p v-if="hasUnpaidStatus">{{ t('admin.orders.deletion.pending') }}</p>
       </div>
@@ -37,7 +37,7 @@ const hasUnpaidStatus = computed(() => props.orders.some(row => ['pending_paymen
         <li v-for="row in orders" :key="row.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
           <span class="min-w-0 flex-1 basis-40 break-all font-mono">{{ row.order_no }}</span>
           <span v-if="row.paymentWarning" class="font-medium text-red-700 dark:text-red-400">
-            {{ t('admin.orders.deletion.payments', { count: row.successful_payment_count }) }}
+            {{ t('admin.orders.deletion.payments', { count: row.successful_payment_count }, row.successful_payment_count) }}
           </span>
           <span class="text-muted-foreground">{{ orderStatusLabel(t, row.status) }}</span>
           <span class="font-mono tabular-nums">{{ formatMoney(row.total_amount, row.currency) }}</span>

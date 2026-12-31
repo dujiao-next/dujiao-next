@@ -1,6 +1,8 @@
 package gormstore
 
 import (
+	"slices"
+
 	reconciliationcontract "github.com/dujiao-next/internal/modules/reconciliation/contract"
 	reconciliationdomain "github.com/dujiao-next/internal/modules/reconciliation/domain"
 	"github.com/dujiao-next/internal/persistence/gormutil"
@@ -20,20 +22,28 @@ func (s *ItemStore) BatchCreate(items []reconciliationdomain.Item) error {
 	if len(items) == 0 {
 		return nil
 	}
-	// 上游查单可能耗时很长，写回时若本次对账的采购单已被删除，应当重新对账。
-	ids := make([]uint, len(items))
+	// 仅对关联的采购单去重，按 ID 升序分批加锁，保留每一条差异明细。
+	ids := make([]uint, 0, len(items))
 	for i := range items {
-		ids[i] = items[i].ProcurementOrderID
+		if id := items[i].ProcurementOrderID; id != 0 {
+			ids = append(ids, id)
+		}
 	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		found, err := gormutil.LockActiveIDs(tx, "procurement_orders", ids)
-		if err != nil {
-			return err
+		// 上游查单期间采购单可能已被删除，全部核对通过后再写入。
+		for batch := range slices.Chunk(ids, 400) {
+			found, err := gormutil.LockActiveIDs(tx, "procurement_orders", batch)
+			if err != nil {
+				return err
+			}
+			if len(found) != len(batch) {
+				return gorm.ErrRecordNotFound
+			}
 		}
-		if len(found) != len(ids) {
-			return gorm.ErrRecordNotFound
-		}
-		return tx.Create(&items).Error
+		// 每条明细包含多个字段，限制单次 INSERT 的绑定参数数量。
+		return tx.CreateInBatches(&items, 50).Error
 	})
 }
 

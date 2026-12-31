@@ -21,9 +21,14 @@ export function needsPaymentReview(order: AdminOrder) {
   return count > 1 || (count > 0 && ['pending_payment', 'canceled'].includes(order.status))
 }
 
-// 已收款但未交付完的订单不能删除，与后端拦截规则一致。
+const deletableStatuses = new Set([
+  'pending_payment', 'canceled', 'delivered', 'completed', 'partially_refunded', 'refunded',
+])
+
+// 列表只返回未软删的子单。主单部分退款时，仍须逐笔检查其他子单。
 export function isDeletable(order: AdminOrder) {
-  return !['paid', 'fulfilling', 'partially_delivered'].includes(order.status)
+  return deletableStatuses.has(order.status) &&
+    (order.children?.every(child => deletableStatuses.has(child.status)) ?? true)
 }
 
 function snapshot(order: AdminOrder): OrderDeletionRow {
@@ -79,7 +84,7 @@ export function useOrderDeletion(orders: Ref<AdminOrder[]>, reload: () => Promis
   function reconcile(rows: AdminOrder[]) {
     for (const row of rows) {
       const previous = selected.get(row.id)
-      if (previous && (previous.order_no !== row.order_no || previous.status !== row.status ||
+      if (previous && (!isDeletable(row) || previous.order_no !== row.order_no || previous.status !== row.status ||
         previous.updated_at !== row.updated_at || previous.successful_payment_count !== (row.successful_payment_count ?? 0))) {
         selected.delete(row.id)
       }
@@ -95,7 +100,8 @@ export function useOrderDeletion(orders: Ref<AdminOrder[]>, reload: () => Promis
         ({ id, order_no, status, updated_at, successful_payment_count }))
       const response = await adminAPI.batchDeleteOrders(targets, confirmation)
       rows.forEach(row => selected.delete(row.id))
-      notifySuccess(t('admin.orders.deletion.success', { count: response.data.data.deleted_count }))
+      const count = response.data.data.deleted_count
+      notifySuccess(t('admin.orders.deletion.success', { count }, count))
     } catch {
       // 请求层已提示具体错误。网络超时也可能已提交，重新拉取后必须重新勾选。
       selected.clear()

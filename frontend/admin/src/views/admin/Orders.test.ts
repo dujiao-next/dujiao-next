@@ -22,11 +22,12 @@ vi.mock('./components/OrderFulfillmentModal.vue', () => ({ default: { template: 
 const order = (id: number, status = 'canceled', successful_payment_count = 0) => ({
   id, order_no: `DJ-${id}`, status, successful_payment_count, updated_at: '2026-12-23T04:00:00.123456Z',
 })
-const page = (n: number, rows: ReturnType<typeof order>[], totalPage = 2) => ({
+type OrderRow = ReturnType<typeof order> & { children?: Pick<AdminOrder, 'status'>[] }
+const page = (n: number, rows: OrderRow[], totalPage = 2) => ({
   data: {
     data: rows.map(row => ({
       ...row, total_amount: 28, currency: 'CNY', guest_email: 'private@example.test',
-      items: [], children: [{}], created_at: row.updated_at,
+      items: [], children: row.children ?? [{ status: row.status }], created_at: row.updated_at,
     })),
     pagination: { page: n, page_size: 20, total: totalPage * 20, total_page: totalPage },
   },
@@ -75,6 +76,7 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount()
   root?.remove()
+  i18n.global.locale.value = 'zh-CN'
 })
 
 describe('permanent order deletion', () => {
@@ -219,6 +221,54 @@ describe('permanent order deletion', () => {
     byLabel('全选当前页').click()
     await nextTick()
     expect(root.textContent).not.toContain('永久删除所选订单')
+  })
+
+  it('checks every sibling of a refunded child and drops stale selections when only a child changes', async () => {
+    const split = (id: number, status: string) => ({
+      ...order(id, 'partially_refunded'), children: [{ status: 'refunded' }, { status }],
+    })
+    const blocked = ['paid', 'fulfilling', 'partially_delivered'].map((status, i) => split(i + 2, status))
+    vi.mocked(adminAPI.getOrders).mockResolvedValueOnce(page(1, [split(1, 'delivered'), ...blocked]))
+    await mount()
+    for (const row of blocked) {
+      expect(byLabel(`选择订单 ${row.order_no}`).disabled).toBe(true)
+      expect(byLabel(`永久删除订单 ${row.order_no}`).disabled).toBe(true)
+    }
+    byLabel('全选当前页').click()
+    await nextTick()
+    expect(root.textContent).toContain('已选 1 笔订单')
+    expect(byLabel('选择订单 DJ-1').getAttribute('aria-checked')).toBe('true')
+    vi.mocked(adminAPI.getOrders).mockResolvedValueOnce(page(1, [split(1, 'fulfilling'), ...blocked]))
+    button('刷新').click()
+    await vi.waitFor(() => expect(root.textContent).not.toContain('永久删除所选订单'))
+    expect(byLabel('全选当前页').disabled).toBe(true)
+    expect(byLabel('选择订单 DJ-1').getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('uses the correct English counts for the selection, dialog, payments and success message', async () => {
+    i18n.global.locale.value = 'en-US'
+    vi.mocked(adminAPI.getOrders).mockResolvedValueOnce(page(1, [
+      order(1, 'completed', 2), order(2, 'delivered'), order(3, 'canceled', 1),
+    ]))
+    vi.mocked(adminAPI.batchDeleteOrders).mockResolvedValueOnce({ data: { data: { deleted_count: 3 } } })
+    await mount()
+    byLabel('Select order DJ-1').click()
+    await nextTick()
+    expect(root.textContent).toContain('1 order selected')
+    byLabel('Select this page').click()
+    await nextTick()
+    expect(root.textContent).toContain('3 orders selected')
+    button('Delete selected orders permanently').click()
+    await vi.waitFor(() => expect(document.querySelector('#confirm-order-deletion')).toBeTruthy())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Permanently delete 3 orders?')
+    expect(dialog.textContent).toContain('This selection includes 2 paid orders.')
+    const labels = [...dialog.querySelectorAll('li span')].map(span => span.textContent)
+    expect(labels).toContain('2 successful payments')
+    expect(labels).toContain('1 successful payment')
+    await type(dialog.querySelector('input')!, 'DELETE 3')
+    button('Delete permanently').click()
+    await vi.waitFor(() => expect(notifySuccess).toHaveBeenCalledWith('Permanently deleted 3 orders and their related records.'))
   })
 
   it('never partially selects a page that would exceed the batch limit', () => {

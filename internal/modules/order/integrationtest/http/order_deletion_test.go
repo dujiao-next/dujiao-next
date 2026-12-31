@@ -465,6 +465,34 @@ func testOrderDeletion(t *testing.T, db *gorm.DB, c *container.Container, router
 	count("users", "total_spent=0", 1)
 
 	{
+		// 一个子单已退款，兄弟子单的交付进度不会再改变主单的部分退款状态。
+		other := newOrder("OTHER", "canceled", nil)
+		parent := newOrder("SPLIT", "paid", nil)
+		save(other, parent)
+		refunded := newOrder("SPLIT-1", "refunded", &parent.ID)
+		sibling := newOrder("SPLIT-2", "paid", &parent.ID)
+		hidden := newOrder("SPLIT-3", "paid", &parent.ID)
+		hidden.DeletedAt = &now
+		save(refunded, sibling, hidden)
+		var listed []orderdomain.Order
+		require.NoError(t, json.Unmarshal(send("GET", "?order_no=SPLIT", nil, 0), &listed))
+		require.Len(t, listed, 1)
+		require.Equal(t, "partially_refunded", listed[0].Status)
+		require.Len(t, listed[0].Children, 2)
+		targets := []ordercontract.DeleteTarget{deletionTarget(other), deletionTarget(&listed[0])}
+		for _, status := range []string{"paid", "fulfilling", "partially_delivered"} {
+			require.NoError(t, db.Model(sibling).Update("status", status).Error)
+			require.ErrorIs(t, c.OrderService.DeleteOrdersPermanently(targets), ordercontract.ErrDeleteUndelivered)
+			post(targets, "DELETE 2", 400)
+			count("orders", "1=1", 5)
+		}
+		// 仍在履约的历史软删子单不应阻止清理。
+		require.NoError(t, db.Model(sibling).Update("status", "delivered").Error)
+		require.JSONEq(t, `{"deleted_count":2}`, string(post(targets, "DELETE 2", 0)))
+		count("orders", "1=1", 0)
+	}
+
+	{
 		// 通过真实路由处理 500 笔主单和 500 笔子单，跨越清理 SQL 的分块边界。
 		const size = ordercontract.MaxDeleteOrders
 		roots, children := make([]orderdomain.Order, size), make([]orderdomain.Order, size)
@@ -508,8 +536,39 @@ func testOrderDeletion(t *testing.T, db *gorm.DB, c *container.Container, router
 		require.EqualValues(t, 1, filtered[0].SuccessfulPaymentCount)
 		require.Equal(t, "canceled", filtered[0].Status)
 		targets[0] = filtered[0]
+
+		// 同一采购单可对应多条差异。跨批次校验采购单，写入时不能合并明细。
+		procurements := make([]procurementdomain.Order, size)
+		for i := range procurements {
+			procurements[i] = procurementdomain.Order{LocalOrderID: children[i].ID, ConnectionID: connection.ID, Currency: "CNY"}
+		}
+		require.NoError(t, db.CreateInBatches(&procurements, 40).Error)
+		items := make([]reconciliationdomain.Item, size*10)
+		for i := range items {
+			items[i].ProcurementOrderID = procurements[i%size].ID
+		}
+		lastPO := &procurements[size-1]
+		require.NoError(t, db.Model(lastPO).Update("deleted_at", now).Error)
+		require.ErrorIs(t, c.ReconciliationItemRepo.BatchCreate(items), gorm.ErrRecordNotFound)
+		count("reconciliation_items", "1=1", 0)
+		require.NoError(t, db.Model(lastPO).Update("deleted_at", nil).Error)
+
+		// 未关联采购单的明细无需加锁。用其主键在第二批制造冲突，验证第一批也回滚。
+		unlinked := []reconciliationdomain.Item{{Remark: "unlinked"}}
+		require.NoError(t, c.ReconciliationItemRepo.BatchCreate(unlinked))
+		conflict := make([]reconciliationdomain.Item, 51)
+		copy(conflict, items)
+		conflict[50] = unlinked[0]
+		require.Error(t, c.ReconciliationItemRepo.BatchCreate(conflict))
+		count("reconciliation_items", "1=1", 1)
+
+		require.NoError(t, c.ReconciliationItemRepo.BatchCreate(items))
+		count("reconciliation_items", "procurement_order_id<>0", int64(len(items)))
+		count("reconciliation_items", "procurement_order_id=?", 10, lastPO.ID)
 		require.JSONEq(t, fmt.Sprintf(`{"deleted_count":%d}`, size), string(post(targets, confirmation, 0)))
 		count("orders", "1=1", 0)
 		count("payments", "1=1", 0)
+		count("reconciliation_items", "1=1", 1)
+		count("reconciliation_items", "procurement_order_id=0", 1)
 	}
 }
