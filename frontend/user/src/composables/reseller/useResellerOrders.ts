@@ -43,16 +43,29 @@ export const useResellerOrders = () => {
     }
   }
 
-  const loadDetail = async (orderNo: string) => {
-    detailLoading.value = true
-    detailError.value = ''
+  // 请求序号：新请求发起（含静默轮询、重试、路由切换）时推进，用于丢弃已过期的响应。
+  let detailRequestSeq = 0
+
+  const loadDetail = async (orderNo: string, options?: { silent?: boolean }) => {
+    const seq = ++detailRequestSeq
+    const silent = options?.silent === true && detail.value !== null
+    if (!silent) {
+      detailLoading.value = true
+      detailError.value = ''
+    }
     try {
       const response = await resellerAPI.orderDetail(orderNo)
+      if (seq !== detailRequestSeq) return
       detail.value = response.data.data || null
     } catch (err) {
-      detailError.value = err instanceof Error && err.message ? err.message : 'error'
+      if (seq !== detailRequestSeq) return
+      if (!silent) {
+        detailError.value = err instanceof Error && err.message ? err.message : 'error'
+      }
     } finally {
-      detailLoading.value = false
+      if (seq === detailRequestSeq) {
+        detailLoading.value = false
+      }
     }
   }
 

@@ -1599,11 +1599,14 @@
       "statusMap": {
         "pending_payment": "待支付",
         "paid": "已支付",
+        "fulfilling": "處理中",
+        "partially_delivered": "部分交付",
         "completed": "已完成",
         "delivered": "已交付",
         "partially_refunded": "部分退款",
         "refunded": "已退款",
-        "canceled": "已取消"
+        "canceled": "已取消",
+        "expired": "已過期"
       },
       "profit": {
         "credited": "已入帳",

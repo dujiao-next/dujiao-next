@@ -167,7 +167,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { AlertTriangle, ArrowLeft, Check, ShoppingBag } from 'lucide-vue-next'
@@ -189,14 +189,51 @@ import {
   resellerOrderStatusTone,
   resellerProfitStatusKey,
 } from '../../utils/resellerConsole'
+import { isOrderPollable } from '../../utils/status'
+
+const POLL_INTERVAL_MS = 5000
 
 const { t, te, locale } = useI18n()
 const route = useRoute()
 const { detailLoading, detailError, detail, loadDetail } = useResellerOrders()
 const orderNo = computed(() => String(route.params.order_no || ''))
+const pollTimer = ref<number | null>(null)
+let pollInFlight = false
 
-const reload = () => {
-  if (orderNo.value) void loadDetail(orderNo.value)
+const stopPolling = () => {
+  if (pollTimer.value !== null) {
+    window.clearInterval(pollTimer.value)
+    pollTimer.value = null
+  }
+}
+
+const pollDetail = async () => {
+  if (pollInFlight || !orderNo.value) return
+  pollInFlight = true
+  try {
+    await loadDetail(orderNo.value, { silent: true })
+  } finally {
+    pollInFlight = false
+  }
+  syncPolling()
+}
+
+const syncPolling = () => {
+  if (isOrderPollable(detail.value)) {
+    if (pollTimer.value === null) {
+      pollTimer.value = window.setInterval(() => {
+        void pollDetail()
+      }, POLL_INTERVAL_MS)
+    }
+  } else {
+    stopPolling()
+  }
+}
+
+const reload = async () => {
+  if (!orderNo.value) return
+  await loadDetail(orderNo.value)
+  syncPolling()
 }
 
 const statusLabel = (status?: string) => {
@@ -238,9 +275,17 @@ const skuText = (item: unknown) => formatResellerOrderItemSkuText(item, {
   fallback: t('productDetail.skuFallback'),
 })
 
+watch(orderNo, (no) => {
+  if (!no) return
+  stopPolling()
+  void reload()
+})
+
 onMounted(() => {
-  if (orderNo.value) {
-    void loadDetail(orderNo.value)
-  }
+  void reload()
+})
+
+onUnmounted(() => {
+  stopPolling()
 })
 </script>
