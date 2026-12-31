@@ -1,7 +1,7 @@
 package gormstore
 
 import (
-	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,11 +22,16 @@ import (
 
 func setupAdminSearchRepositoryTest(t *testing.T) (*userstore.Store, *Store, *gorm.DB) {
 	t.Helper()
-	dsn := fmt.Sprintf("file:admin_search_repo_%d?mode=memory&cache=shared", time.Now().UnixNano())
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite failed: %v", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&userdomain.User{}, &externalidentitydomain.Identity{}, &orderdomain.Order{}, &orderdomain.OrderItem{}, &fulfillmentdomain.Fulfillment{}); err != nil {
 		t.Fatalf("auto migrate failed: %v", err)
 	}
@@ -120,5 +125,58 @@ func TestOrderRepositoryListAdminSupportsUserKeyword(t *testing.T) {
 	}
 	if total != 1 || len(rows) != 1 || rows[0].ID != order.ID {
 		t.Fatalf("unexpected result by provider user id: total=%d rows=%+v", total, rows)
+	}
+}
+
+func TestOrderRepositoryListAdminPartialFilters(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		_, repo, db := setupAdminSearchRepositoryTest(t)
+		checkAdminOrderPartialFilters(t, repo, db)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		db := openGuestCredentialPostgresDB(t)
+		checkAdminOrderPartialFilters(t, New(db, "test-guest-credential-secret-with-32-bytes"), db)
+	})
+}
+
+func checkAdminOrderPartialFilters(t *testing.T, repo *Store, db *gorm.DB) {
+	t.Helper()
+	first := seedScopedOrder(t, db, "DJ2026122300125678", 0, "buyer_01@example.com", "", "paid", nil, nil)
+	second := seedScopedOrder(t, db, "DJ2026122300129876", 0, "buyerA01@example.com", "", "canceled", nil, nil)
+	special := seedScopedOrder(t, db, "DJ2026111100001111", 0, "sale!50%@shop.test", "", "paid", nil, nil)
+	seedScopedOrder(t, db, first.OrderNo+"-01", 0, first.GuestEmail, "", "paid", nil, &first.ID)
+
+	for _, tc := range []struct {
+		name      string
+		filter    ordercontract.ListFilter
+		wantTotal int64
+		wantIDs   []uint
+	}{
+		{"full order number", ordercontract.ListFilter{OrderNo: first.OrderNo}, 1, []uint{first.ID}},
+		{"order suffix", ordercontract.ListFilter{OrderNo: "5678"}, 1, []uint{first.ID}},
+		{"middle of order number", ordercontract.ListFilter{OrderNo: " 1298 "}, 1, []uint{second.ID}},
+		{"full guest email", ordercontract.ListFilter{GuestEmail: first.GuestEmail}, 1, []uint{first.ID}},
+		{"email domain and pagination", ordercontract.ListFilter{GuestEmail: "EXAMPLE.COM", Page: 2, PageSize: 1}, 2, []uint{first.ID}},
+		{"literal underscore", ordercontract.ListFilter{GuestEmail: " buyer_0 "}, 1, []uint{first.ID}},
+		{"literal percent", ordercontract.ListFilter{GuestEmail: "%"}, 1, []uint{special.ID}},
+		{"literal escape character", ordercontract.ListFilter{GuestEmail: "!"}, 1, []uint{special.ID}},
+		{"literal wildcard in order number", ordercontract.ListFilter{OrderNo: "_"}, 0, nil},
+		{"combined filters", ordercontract.ListFilter{OrderNo: "dj202612", GuestEmail: "buyer", Status: "paid"}, 1, []uint{first.ID}},
+		{"conflicting filters", ordercontract.ListFilter{OrderNo: "5678", GuestEmail: "buyerA"}, 0, nil},
+		{"blank filters", ordercontract.ListFilter{OrderNo: "  ", GuestEmail: " "}, 3, []uint{special.ID, second.ID, first.ID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, total, err := repo.ListAdmin(tc.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := make([]uint, len(rows))
+			for i, row := range rows {
+				ids[i] = row.ID
+			}
+			if total != tc.wantTotal || !slices.Equal(ids, tc.wantIDs) {
+				t.Fatalf("got total=%d ids=%v, want total=%d ids=%v", total, ids, tc.wantTotal, tc.wantIDs)
+			}
+		})
 	}
 }
