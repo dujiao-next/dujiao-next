@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -272,8 +274,68 @@ func TestCreatePaymentNilPaymentMethodTypes(t *testing.T) {
 		t.Fatalf("unexpected session id: %s", result.SessionID)
 	}
 	// 新版 API 不允许携带 payment_method_types，验证请求中确实未发送。
-	if _, present := form["payment_method_types[]"]; present {
-		t.Fatalf("payment_method_types[] must not be sent when using dynamic payment methods, got: %v", form["payment_method_types[]"])
+	if form.Has("payment_method_types[]") || form.Has("allowed_payment_method_types[]") {
+		t.Fatalf("unexpected payment method filter for dynamic checkout: %v", form)
+	}
+}
+
+func TestCreatePaymentCheckoutMethodCompatibility(t *testing.T) {
+	const removed = `{"error":{"type":"invalid_request_error","param":"payment_method_types","message":"Use allowed_payment_method_types instead."}}`
+	for _, tc := range []struct {
+		name        string
+		methods     []string
+		status      int
+		response    string
+		wantCalls   int32
+		wantSuccess bool
+	}{
+		{"CardOnly", []string{"card"}, 400, removed, 2, true},
+		{"Multiple", []string{"card", "wechat_pay"}, 400, removed, 2, true},
+		{"Dynamic", nil, 400, removed, 1, false},
+		{"InvalidMethod", []string{"card"}, 400, `{"error":{"type":"invalid_request_error","param":"payment_method_types","message":"Invalid payment method"}}`, 1, false},
+		{"OtherParameter", []string{"card"}, 400, `{"error":{"type":"invalid_request_error","param":"currency","message":"allowed_payment_method_types"}}`, 1, false},
+		{"ServerError", []string{"card"}, 500, removed, 1, false},
+		{"RejectedAgain", []string{"card"}, 400, removed, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				if err := r.ParseForm(); err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				key, other := "payment_method_types[]", "allowed_payment_method_types[]"
+				if n > 1 {
+					key, other = other, key
+				}
+				if !slices.Equal(r.PostForm[key], tc.methods) || r.PostForm.Has(other) {
+					t.Errorf("request %d: unexpected method filters: %v", n, r.PostForm)
+				}
+				if r.PostForm.Get("metadata[order_no]") != "ORDER-40" || r.PostForm.Get("line_items[0][price_data][unit_amount]") != "4000" {
+					t.Error("order fields changed")
+				}
+				if slices.Contains(tc.methods, "wechat_pay") && r.PostForm.Get("payment_method_options[wechat_pay][client]") != "web" {
+					t.Error("missing WeChat Pay client")
+				}
+				if n == 1 || !tc.wantSuccess {
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.response)
+					return
+				}
+				_, _ = io.WriteString(w, `{"id":"cs_test_retry","url":"https://example.com/pay","status":"open"}`)
+			}))
+			defer server.Close()
+			cfg := &Config{SecretKey: "sk_test_fixture", WebhookSecret: "whsec_fixture", APIBaseURL: server.URL, SuccessURL: "https://example.com/success", CancelURL: "https://example.com/cancel", PaymentMethodTypes: tc.methods}
+			result, err := CreatePayment(context.Background(), cfg, CreateInput{OrderNo: "ORDER-40", Amount: "40.00", Currency: "CNY"})
+			if calls.Load() != tc.wantCalls || (err == nil) != tc.wantSuccess {
+				t.Fatalf("calls=%d err=%v", calls.Load(), err)
+			}
+			if tc.wantSuccess && result.SessionID != "cs_test_retry" {
+				t.Fatalf("unexpected session ID: %s", result.SessionID)
+			}
+		})
 	}
 }
 
