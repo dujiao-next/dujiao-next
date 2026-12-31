@@ -70,6 +70,7 @@ var defaultSettingRegistry = MustNewRegistry(
 	Definition{
 		Key:       constants.SettingKeyUpstreamSyncConfig,
 		Normalize: settingsintegration.NormalizeUpstreamSyncConfigJSON,
+		Validate:  settingsintegration.ValidateUpstreamSyncConfigJSON,
 	},
 	Definition{
 		Key:       constants.SettingKeyCallbackRoutesConfig,

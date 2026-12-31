@@ -73,3 +73,26 @@ func TestUpdateUpstreamSyncConfigClampsAboveMaximum(t *testing.T) {
 	maximum := settingsintegration.NormalizeUpstreamSyncConfig(settingsintegration.UpstreamSyncConfig{IntervalMinutes: 99999}).IntervalMinutes
 	assertSettingIntValue(t, result, "interval_minutes", maximum)
 }
+func TestProfitGuardConfig(t *testing.T) {
+	svc := NewService(newMockSettingRepo())
+	key := constants.SettingKeyUpstreamSyncConfig
+	cfg, err := svc.GetUpstreamSyncConfig("")
+	if err != nil || cfg.ProfitGuardEnabled {
+		t.Fatal("default", err)
+	}
+	if _, err := svc.Update(key, map[string]any{"min_profit_cents": float64(100000000)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []any{-1, 1.1, "bad", 9500} {
+		if _, err := svc.Update(key, map[string]any{"estimated_fee_bps": bad}); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+	if _, err := svc.Update(key, map[string]any{"profit_guard_enabled": true, "min_profit_cents": 0, "min_margin_bps": 520, "estimated_fee_bps": 210, "estimated_fixed_fee_cents": 30}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = svc.GetUpstreamSyncConfig("")
+	if err != nil || !cfg.ProfitGuardEnabled || cfg.MinMarginBPS != 520 || cfg.MinProfitCents != 0 || cfg.EstimatedFeeBPS != 210 || cfg.EstimatedFixedFeeCents != 30 {
+		t.Fatalf("config %+v %v", cfg, err)
+	}
+}
