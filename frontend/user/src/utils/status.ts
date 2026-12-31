@@ -26,6 +26,20 @@ export const isOrderStatusPollable = (status?: string) => {
   return !TERMINAL_ORDER_STATUSES.has(String(status).toLowerCase())
 }
 
+export type PollableOrderLike = {
+  status?: string
+  children?: Array<{ status?: string } | null> | null
+}
+
+// 拆单场景：任一子单退款/部分退款时父单顶层状态会被置为 partially_refunded，
+// 但其余兄弟子单可能仍在履约中；只要还有可推进的子单就继续轮询。
+export const isOrderPollable = (order?: PollableOrderLike | null) => {
+  if (!order) return false
+  if (isOrderStatusPollable(order.status)) return true
+  if (!Array.isArray(order.children)) return false
+  return order.children.some((child) => isOrderStatusPollable(child?.status))
+}
+
 export type BadgeTone = 'success' | 'warning' | 'info' | 'danger' | 'accent' | 'neutral'
 
 export const orderStatusVariant = (status?: string): BadgeTone => {

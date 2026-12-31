@@ -167,7 +167,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { AlertTriangle, ArrowLeft, Check, ShoppingBag } from 'lucide-vue-next'
@@ -189,7 +189,7 @@ import {
   resellerOrderStatusTone,
   resellerProfitStatusKey,
 } from '../../utils/resellerConsole'
-import { isOrderStatusPollable } from '../../utils/status'
+import { isOrderPollable } from '../../utils/status'
 
 const POLL_INTERVAL_MS = 5000
 
@@ -215,13 +215,11 @@ const pollDetail = async () => {
   } finally {
     pollInFlight = false
   }
-  if (!isOrderStatusPollable(detail.value?.status)) {
-    stopPolling()
-  }
+  syncPolling()
 }
 
 const syncPolling = () => {
-  if (isOrderStatusPollable(detail.value?.status)) {
+  if (isOrderPollable(detail.value)) {
     if (pollTimer.value === null) {
       pollTimer.value = window.setInterval(() => {
         void pollDetail()
@@ -277,10 +275,14 @@ const skuText = (item: unknown) => formatResellerOrderItemSkuText(item, {
   fallback: t('productDetail.skuFallback'),
 })
 
-onMounted(async () => {
-  if (!orderNo.value) return
-  await loadDetail(orderNo.value)
-  syncPolling()
+watch(orderNo, (no) => {
+  if (!no) return
+  stopPolling()
+  void reload()
+})
+
+onMounted(() => {
+  void reload()
 })
 
 onUnmounted(() => {

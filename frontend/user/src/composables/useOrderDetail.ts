@@ -1,9 +1,9 @@
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { userOrderAPI } from '../api'
 import { debounceAsync } from '../utils/debounce'
-import { isOrderStatusPollable } from '../utils/status'
+import { isOrderPollable } from '../utils/status'
 import { useConfirmDialog } from './useConfirmDialog'
 import { toast } from './useToast'
 import { useOrderDisplayHelpers } from './useOrderDisplayHelpers'
@@ -24,6 +24,8 @@ export function useOrderDetail() {
   const fulfillmentDownloading = ref(false)
   const pollTimer = ref<number | null>(null)
   let pollInFlight = false
+  // 请求序号：新请求发起、路由切换时推进，用于丢弃已过期的响应。
+  let requestSeq = 0
 
   const helpers = useOrderDisplayHelpers(order)
 
@@ -44,31 +46,50 @@ export function useOrderDetail() {
     }
   }
 
+  const stopPolling = () => {
+    if (pollTimer.value !== null) {
+      window.clearInterval(pollTimer.value)
+      pollTimer.value = null
+    }
+  }
+
+  const startPolling = () => {
+    if (pollTimer.value !== null) return
+    if (!isOrderPollable(order.value)) return
+    pollTimer.value = window.setInterval(() => {
+      void pollOrder()
+    }, POLL_INTERVAL_MS)
+  }
+
+  const syncPolling = () => {
+    if (isOrderPollable(order.value)) {
+      startPolling()
+    } else {
+      stopPolling()
+    }
+  }
+
   const loadOrder = async (options?: { silent?: boolean }) => {
+    const seq = ++requestSeq
     const silent = options?.silent === true && order.value !== null
     if (!silent) {
       loading.value = true
     }
     try {
       const response = await userOrderAPI.detail(String(route.params.order_no || '').trim())
+      if (seq !== requestSeq) return
       order.value = response.data.data
     } catch (error) {
+      if (seq !== requestSeq) return
       if (!silent) {
         order.value = null
       }
     } finally {
-      if (!silent) {
+      // 只有最新一次请求的完成才允许更新 loading 并同步轮询，过期响应直接丢弃
+      if (seq === requestSeq) {
         loading.value = false
+        syncPolling()
       }
-    }
-  }
-
-  const debouncedLoadOrder = debounceAsync(loadOrder, 300)
-
-  const stopPolling = () => {
-    if (pollTimer.value !== null) {
-      window.clearInterval(pollTimer.value)
-      pollTimer.value = null
     }
   }
 
@@ -80,27 +101,9 @@ export function useOrderDetail() {
     } finally {
       pollInFlight = false
     }
-    // 状态进入终态后停止轮询
-    if (!isOrderStatusPollable(order.value?.status)) {
-      stopPolling()
-    }
   }
 
-  const startPolling = () => {
-    if (pollTimer.value !== null) return
-    if (!isOrderStatusPollable(order.value?.status)) return
-    pollTimer.value = window.setInterval(() => {
-      void pollOrder()
-    }, POLL_INTERVAL_MS)
-  }
-
-  const syncPolling = () => {
-    if (isOrderStatusPollable(order.value?.status)) {
-      startPolling()
-    } else {
-      stopPolling()
-    }
-  }
+  const debouncedLoadOrder = debounceAsync(loadOrder, 300)
 
   const cancelOrder = async () => {
     if (!order.value) return
@@ -115,21 +118,27 @@ export function useOrderDetail() {
     try {
       await userOrderAPI.cancel(order.value.order_no)
       await debouncedLoadOrder()
-      syncPolling()
     } catch {
       toast.error(t('orderDetail.cancelFailed'))
     }
   }
+
+  watch(() => route.params.order_no, (orderNo) => {
+    if (!orderNo) return
+    stopPolling()
+    void loadOrder()
+  })
 
   onMounted(() => {
     if (!route.params.order_no) {
       router.push('/me/orders')
       return
     }
-    void loadOrder().then(() => syncPolling())
+    void loadOrder()
   })
 
   onUnmounted(() => {
+    requestSeq++
     stopPolling()
     debouncedLoadOrder.cancel()
   })
