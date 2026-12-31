@@ -33,7 +33,20 @@ func CallbackRouteMiddleware(
 	callbackHandler *paymentcallbacktransport.Handler,
 	webhookHandler *paymenttransport.WebhookHandler,
 	upstreamHandler *upstreamtransport.Handler,
+	limiters ...gin.HandlerFunc,
 ) gin.HandlerFunc {
+	applyLimiters := func(c *gin.Context) bool {
+		for _, lim := range limiters {
+			if lim == nil {
+				continue
+			}
+			lim(c)
+			if c.IsAborted() {
+				return false
+			}
+		}
+		return true
+	}
 	return func(c *gin.Context) {
 		path := strings.TrimRight(c.Request.URL.Path, "/")
 		method := c.Request.Method
@@ -61,30 +74,45 @@ func CallbackRouteMiddleware(
 		switch path {
 		case routes.PaymentCallback:
 			if routes.PaymentCallback != "" && (method == http.MethodPost || method == http.MethodGet) {
+				if !applyLimiters(c) {
+					return
+				}
 				callbackHandler.PaymentCallback(c)
 				c.Abort()
 				return
 			}
 		case routes.DujiaoPayWebhook:
 			if routes.DujiaoPayWebhook != "" && method == http.MethodPost && webhookHandler != nil {
+				if !applyLimiters(c) {
+					return
+				}
 				webhookHandler.DujiaoPayWebhook(c)
 				c.Abort()
 				return
 			}
 		case routes.PaypalWebhook:
 			if routes.PaypalWebhook != "" && method == http.MethodPost && webhookHandler != nil {
+				if !applyLimiters(c) {
+					return
+				}
 				webhookHandler.PaypalWebhook(c)
 				c.Abort()
 				return
 			}
 		case routes.StripeWebhook:
 			if routes.StripeWebhook != "" && method == http.MethodPost && webhookHandler != nil {
+				if !applyLimiters(c) {
+					return
+				}
 				webhookHandler.StripeWebhook(c)
 				c.Abort()
 				return
 			}
 		case routes.UpstreamCallback:
 			if routes.UpstreamCallback != "" && method == http.MethodPost {
+				if !applyLimiters(c) {
+					return
+				}
 				upstreamHandler.HandleCallback(c)
 				c.Abort()
 				return
