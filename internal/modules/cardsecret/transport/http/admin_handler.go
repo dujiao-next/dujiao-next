@@ -140,6 +140,8 @@ func (h *AdminHandler) CreateCardSecretBatch(c *gin.Context) {
 			ginutil.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
 		case errors.Is(err, cardsecretapp.ErrProductSKUInvalid):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		case errors.Is(err, cardsecretapp.ErrAllDuplicated):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.card_secret_all_duplicated", nil)
 		case errors.Is(err, cardsecretapp.ErrInvalid):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
 		case errors.Is(err, cardsecretapp.ErrProductNotFound):
@@ -205,6 +207,8 @@ func (h *AdminHandler) ImportCardSecretCSV(c *gin.Context) {
 			ginutil.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
 		case errors.Is(err, cardsecretapp.ErrProductSKUInvalid):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
+		case errors.Is(err, cardsecretapp.ErrAllDuplicated):
+			ginutil.RespondError(c, response.CodeBadRequest, "error.card_secret_all_duplicated", nil)
 		case errors.Is(err, cardsecretapp.ErrInvalid):
 			ginutil.RespondError(c, response.CodeBadRequest, "error.card_secret_invalid", nil)
 		case errors.Is(err, cardsecretapp.ErrProductNotFound):
