@@ -891,3 +891,203 @@ func TestExportAvailableCardSecretsDeletesAfterExport(t *testing.T) {
 		t.Fatalf("unexpected remaining rows: %+v", rows)
 	}
 }
+
+func TestCreateCardSecretBatchDeduplicatesAgainstExistingStock(t *testing.T) {
+	db := setupCardSecretServiceTestDB(t)
+
+	productA := &productdomain.Product{
+		CategoryID:      1,
+		Slug:            "card-secret-stock-dedup-a",
+		TitleJSON:       jsonmap.JSON{"zh-CN": "库存去重商品 A"},
+		PriceAmount:     money.FromDecimal(decimal.NewFromInt(20)),
+		PurchaseType:    constants.ProductPurchaseMember,
+		FulfillmentType: constants.FulfillmentTypeAuto,
+		IsActive:        true,
+	}
+	productB := &productdomain.Product{
+		CategoryID:      1,
+		Slug:            "card-secret-stock-dedup-b",
+		TitleJSON:       jsonmap.JSON{"zh-CN": "库存去重商品 B"},
+		PriceAmount:     money.FromDecimal(decimal.NewFromInt(20)),
+		PurchaseType:    constants.ProductPurchaseMember,
+		FulfillmentType: constants.FulfillmentTypeAuto,
+		IsActive:        true,
+	}
+	if err := db.Create(productA).Error; err != nil {
+		t.Fatalf("create productA failed: %v", err)
+	}
+	if err := db.Create(productB).Error; err != nil {
+		t.Fatalf("create productB failed: %v", err)
+	}
+
+	skuA1 := &productdomain.ProductSKU{
+		ProductID:   productA.ID,
+		SKUCode:     "SKU-A1",
+		PriceAmount: money.FromDecimal(decimal.NewFromInt(20)),
+		IsActive:    true,
+	}
+	skuA2 := &productdomain.ProductSKU{
+		ProductID:   productA.ID,
+		SKUCode:     "SKU-A2",
+		PriceAmount: money.FromDecimal(decimal.NewFromInt(30)),
+		IsActive:    true,
+	}
+	skuB1 := &productdomain.ProductSKU{
+		ProductID:   productB.ID,
+		SKUCode:     productdomain.DefaultSKUCode,
+		PriceAmount: money.FromDecimal(decimal.NewFromInt(20)),
+		IsActive:    true,
+	}
+	for _, s := range []*productdomain.ProductSKU{skuA1, skuA2, skuB1} {
+		if err := db.Create(s).Error; err != nil {
+			t.Fatalf("create sku %s failed: %v", s.SKUCode, err)
+		}
+	}
+
+	secretStore := cardsecretgormstore.New(db)
+	svc := NewCardSecretService(
+		secretStore,
+		cardsecretgormstore.NewBatch(db),
+		productgormstore.NewProductStore(db),
+		productgormstore.NewSKUStore(db),
+	)
+
+	// 1. 首次导入 4 条到 SKU-A1，其中分别制造 available / reserved / sold / exported_unused 状态
+	firstBatch, created, err := svc.CreateCardSecretBatch(CreateCardSecretBatchInput{
+		ProductID: productA.ID,
+		SKUID:     skuA1.ID,
+		Secrets:   []string{"K-AVAIL", "K-RESERVED", "K-SOLD", "K-EXPORTED", "K-DELETED"},
+		BatchNo:   "STOCK-DEDUP-1",
+		Source:    constants.CardSecretSourceManual,
+	})
+	if err != nil || created != 5 {
+		t.Fatalf("first import failed: created=%d err=%v", created, err)
+	}
+
+	allRows, _, err := svc.ListCardSecrets(ListCardSecretInput{
+		ProductID: productA.ID,
+		SKUID:     skuA1.ID,
+		BatchID:   firstBatch.ID,
+		Page:      1,
+		PageSize:  20,
+	})
+	if err != nil {
+		t.Fatalf("list first batch failed: %v", err)
+	}
+	idBySecret := make(map[string]uint, len(allRows))
+	for _, row := range allRows {
+		idBySecret[row.Secret] = row.ID
+	}
+	now := time.Now()
+	if _, err := secretStore.Reserve([]uint{idBySecret["K-RESERVED"]}, 101, now); err != nil {
+		t.Fatalf("reserve K-RESERVED failed: %v", err)
+	}
+	if _, err := secretStore.MarkUsed([]uint{idBySecret["K-SOLD"]}, 102, now); err != nil {
+		t.Fatalf("mark K-SOLD used failed: %v", err)
+	}
+	// 手动导出未售出：status=used 且 order_id=NULL
+	if _, err := secretStore.BatchUpdateStatus([]uint{idBySecret["K-EXPORTED"]}, cardsecretdomain.StatusUsed, now); err != nil {
+		t.Fatalf("mark K-EXPORTED used failed: %v", err)
+	}
+	// 软删除 K-DELETED，允许重导
+	if _, err := svc.BatchDeleteCardSecrets([]uint{idBySecret["K-DELETED"]}, 0, ListCardSecretInput{}); err != nil {
+		t.Fatalf("delete K-DELETED failed: %v", err)
+	}
+
+	// 2. 同 SKU 再次导入：跳过未删除的 4 条，仅写入新卡密与曾被软删除的 K-DELETED
+	secondBatch, created, err := svc.CreateCardSecretBatch(CreateCardSecretBatchInput{
+		ProductID: productA.ID,
+		SKUID:     skuA1.ID,
+		Secrets:   []string{"K-AVAIL", "K-RESERVED", "K-SOLD", "K-EXPORTED", "K-DELETED", "K-NEW-1"},
+		BatchNo:   "STOCK-DEDUP-2",
+		Source:    constants.CardSecretSourceManual,
+	})
+	if err != nil {
+		t.Fatalf("second import failed: %v", err)
+	}
+	if created != 2 || secondBatch.TotalCount != 2 {
+		t.Fatalf("second import want created=2 total=2, got created=%d total=%d", created, secondBatch.TotalCount)
+	}
+
+	// 3. 全部重复时返回 ErrAllDuplicated 且不产生空批次
+	dupBatch, created, err := svc.CreateCardSecretBatch(CreateCardSecretBatchInput{
+		ProductID: productA.ID,
+		SKUID:     skuA1.ID,
+		Secrets:   []string{"K-AVAIL", "K-NEW-1"},
+		BatchNo:   "STOCK-DEDUP-EMPTY",
+		Source:    constants.CardSecretSourceManual,
+	})
+	if err != cardsecretapp.ErrAllDuplicated {
+		t.Fatalf("all duplicated import want ErrAllDuplicated, got %v", err)
+	}
+	if dupBatch != nil || created != 0 {
+		t.Fatalf("all duplicated import must not create batch")
+	}
+	var emptyBatchCount int64
+	if err := db.Model(&cardsecretdomain.Batch{}).Where("batch_no = ?", "STOCK-DEDUP-EMPTY").Count(&emptyBatchCount).Error; err != nil {
+		t.Fatalf("count empty batch failed: %v", err)
+	}
+	if emptyBatchCount != 0 {
+		t.Fatalf("expected no persisted batch for all-duplicated import, got %d", emptyBatchCount)
+	}
+
+	// 4. 同商品跨 SKU（SKU-A2）：拦截在售/预占/已售，放行手动导出未售出（K-EXPORTED）
+	crossBatch, created, err := svc.CreateCardSecretBatch(CreateCardSecretBatchInput{
+		ProductID: productA.ID,
+		SKUID:     skuA2.ID,
+		Secrets:   []string{"K-AVAIL", "K-RESERVED", "K-SOLD", "K-EXPORTED", "K-A2-ONLY"},
+		BatchNo:   "STOCK-DEDUP-CROSS",
+		Source:    constants.CardSecretSourceManual,
+	})
+	if err != nil {
+		t.Fatalf("cross sku import failed: %v", err)
+	}
+	if created != 2 || crossBatch.TotalCount != 2 {
+		t.Fatalf("cross sku import want created=2 (K-EXPORTED + K-A2-ONLY), got created=%d total=%d", created, crossBatch.TotalCount)
+	}
+
+	// 5. 其他商品（productB）不受 productA 约束
+	otherProdBatch, created, err := svc.CreateCardSecretBatch(CreateCardSecretBatchInput{
+		ProductID: productB.ID,
+		SKUID:     skuB1.ID,
+		Secrets:   []string{"K-AVAIL"},
+		BatchNo:   "STOCK-DEDUP-OTHER-PROD",
+		Source:    constants.CardSecretSourceManual,
+	})
+	if err != nil || created != 1 || otherProdBatch == nil {
+		t.Fatalf("other product import should succeed: created=%d err=%v", created, err)
+	}
+
+	// 6. 关闭去重开关时仍允许重复写入同 SKU
+	keepDup := false
+	dupAllowedBatch, created, err := svc.CreateCardSecretBatch(CreateCardSecretBatchInput{
+		ProductID:   productA.ID,
+		SKUID:       skuA1.ID,
+		Secrets:     []string{"K-AVAIL"},
+		BatchNo:     "STOCK-DEDUP-OFF",
+		Source:      constants.CardSecretSourceManual,
+		Deduplicate: &keepDup,
+	})
+	if err != nil || created != 1 || dupAllowedBatch == nil {
+		t.Fatalf("deduplicate=false should allow duplicate stock: created=%d err=%v", created, err)
+	}
+
+	// 7. CSV 导入同样生效，且验证 >500 条分片查重
+	var csvBuilder strings.Builder
+	csvBuilder.WriteString("secret\nK-AVAIL\n")
+	for i := 0; i < 550; i++ {
+		csvBuilder.WriteString(fmt.Sprintf("K-CHUNK-%04d\n", i))
+	}
+	csvBatch, created, err := svc.ImportCardSecretCSV(ImportCardSecretCSVInput{
+		ProductID: productA.ID,
+		SKUID:     skuA1.ID,
+		File:      newCardSecretCSVFileHeader(t, csvBuilder.String()),
+		BatchNo:   "STOCK-DEDUP-CSV-CHUNK",
+	})
+	if err != nil {
+		t.Fatalf("csv chunked dedup import failed: %v", err)
+	}
+	if created != 550 || csvBatch.TotalCount != 550 {
+		t.Fatalf("csv chunked dedup want created=550, got created=%d total=%d", created, csvBatch.TotalCount)
+	}
+}

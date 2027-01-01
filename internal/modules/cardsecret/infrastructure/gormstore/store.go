@@ -49,6 +49,30 @@ func (r *Store) CreateBatch(items []cardsecretdomain.Secret) error {
 	return r.db.CreateInBatches(&items, 200).Error
 }
 
+// ListExistingByProductAndSecrets 按商品分片查询已存在的未删除卡密（用于导入库存级验重）。
+func (r *Store) ListExistingByProductAndSecrets(productID uint, secrets []string) ([]cardsecretdomain.Secret, error) {
+	if productID == 0 || len(secrets) == 0 {
+		return nil, nil
+	}
+	const chunkSize = 500
+	result := make([]cardsecretdomain.Secret, 0)
+	for start := 0; start < len(secrets); start += chunkSize {
+		end := start + chunkSize
+		if end > len(secrets) {
+			end = len(secrets)
+		}
+		var chunk []cardsecretdomain.Secret
+		if err := r.db.Model(&cardsecretdomain.Secret{}).
+			Select("sku_id, status, order_id, secret").
+			Where("product_id = ? AND deleted_at IS NULL AND secret IN ?", productID, secrets[start:end]).
+			Find(&chunk).Error; err != nil {
+			return nil, err
+		}
+		result = append(result, chunk...)
+	}
+	return result, nil
+}
+
 func (r *Store) buildListQuery(filter cardsecretcontract.ListFilter) *gorm.DB {
 	query := r.db.Model(&cardsecretdomain.Secret{}).
 		Where("card_secrets.deleted_at IS NULL").

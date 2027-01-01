@@ -10,6 +10,7 @@ import (
 // Repository 持久化卡密库存并提供订单占用所需的原子状态迁移。
 type Repository interface {
 	CreateBatch(items []cardsecretdomain.Secret) error
+	ListExistingByProductAndSecrets(productID uint, secrets []string) ([]cardsecretdomain.Secret, error)
 	List(filter ListFilter) ([]cardsecretdomain.Secret, int64, error)
 	ListIDs(filter ListFilter) ([]uint, error)
 	ListByIDs(ids []uint) ([]cardsecretdomain.Secret, error)

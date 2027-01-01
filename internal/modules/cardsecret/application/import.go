@@ -49,7 +49,8 @@ func (s *Service) CreateCardSecretBatch(input CreateCardSecretBatchInput) (*card
 		return nil, 0, err
 	}
 
-	normalized := normalizeSecrets(input.Secrets, shouldDeduplicateCardSecrets(input.Deduplicate))
+	deduplicate := shouldDeduplicateCardSecrets(input.Deduplicate)
+	normalized := normalizeSecrets(input.Secrets, deduplicate)
 	if len(normalized) == 0 {
 		return nil, 0, ErrInvalid
 	}
@@ -85,6 +86,38 @@ func (s *Service) CreateCardSecretBatch(input CreateCardSecretBatchInput) (*card
 		return nil, 0, ErrBatchCreateFailed
 	}
 	err = s.transactions.Transaction(func(secretRepo cardsecretcontract.Repository, batchRepo cardsecretcontract.BatchRepository) error {
+		if deduplicate {
+			existing, err := secretRepo.ListExistingByProductAndSecrets(input.ProductID, normalized)
+			if err != nil {
+				return ErrFetchFailed
+			}
+			if len(existing) > 0 {
+				conflictSet := make(map[string]struct{}, len(existing))
+				for _, item := range existing {
+					// 同 SKU 下任何未删除状态均视为重复；
+					// 同商品跨 SKU 下拦截在售、预占及已关联订单售出的卡密，允许手动导出未售出（order_id 为空）转入其他 SKU。
+					if item.SKUID == sku.ID ||
+						item.Status != cardsecretdomain.StatusUsed ||
+						(item.OrderID != nil && *item.OrderID > 0) {
+						conflictSet[item.Secret] = struct{}{}
+					}
+				}
+				if len(conflictSet) > 0 {
+					filtered := make([]string, 0, len(normalized))
+					for _, secret := range normalized {
+						if _, dup := conflictSet[secret]; dup {
+							continue
+						}
+						filtered = append(filtered, secret)
+					}
+					if len(filtered) == 0 {
+						return ErrAllDuplicated
+					}
+					normalized = filtered
+					batch.TotalCount = len(normalized)
+				}
+			}
+		}
 		if err := batchRepo.Create(batch); err != nil {
 			return ErrBatchCreateFailed
 		}
@@ -106,10 +139,16 @@ func (s *Service) CreateCardSecretBatch(input CreateCardSecretBatchInput) (*card
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, ErrBatchCreateFailed) {
+		switch {
+		case errors.Is(err, ErrAllDuplicated):
+			return nil, 0, ErrAllDuplicated
+		case errors.Is(err, ErrFetchFailed):
+			return nil, 0, ErrFetchFailed
+		case errors.Is(err, ErrBatchCreateFailed):
 			return nil, 0, ErrBatchCreateFailed
+		default:
+			return nil, 0, ErrCreateFailed
 		}
-		return nil, 0, ErrCreateFailed
 	}
 	return batch, batch.TotalCount, nil
 }

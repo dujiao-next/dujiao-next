@@ -6,6 +6,7 @@ var (
 	ErrNotFound           = errors.New("not found")
 	ErrInsufficient       = errors.New("card secret insufficient")
 	ErrInvalid            = errors.New("card secret invalid")
+	ErrAllDuplicated      = errors.New("card secrets all duplicated")
 	ErrCreateFailed       = errors.New("card secret create failed")
 	ErrFetchFailed        = errors.New("card secret fetch failed")
 	ErrUpdateFailed       = errors.New("card secret update failed")
