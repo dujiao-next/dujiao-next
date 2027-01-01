@@ -2,6 +2,7 @@ package application
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"mime/multipart"
 	"path/filepath"
@@ -231,4 +232,121 @@ func createMultipartFile(t *testing.T, filename string, content []byte) *multipa
 		t.Fatalf("expected one file, got %d", len(files))
 	}
 	return files[0]
+}
+
+func buildWebPTestPayload(chunks ...struct {
+	tag  string
+	size uint32
+	data []byte
+}) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("RIFF")
+	buf.Write([]byte{0, 0, 0, 0})
+	buf.WriteString("WEBP")
+	for _, ch := range chunks {
+		buf.WriteString(ch.tag)
+		var sz [4]byte
+		binary.LittleEndian.PutUint32(sz[:], ch.size)
+		buf.Write(sz[:])
+		buf.Write(ch.data)
+	}
+	out := buf.Bytes()
+	if len(out) >= 8 {
+		binary.LittleEndian.PutUint32(out[4:8], uint32(len(out)-8))
+	}
+	return out
+}
+
+func TestDecodeWebPDimensions(t *testing.T) {
+	t.Run("VP8X valid", func(t *testing.T) {
+		var vp8x [10]byte
+		// width = 1200 -> 1199 = 0x0004AF, height = 800 -> 799 = 0x00031F
+		vp8x[4], vp8x[5], vp8x[6] = 0xAF, 0x04, 0x00
+		vp8x[7], vp8x[8], vp8x[9] = 0x1F, 0x03, 0x00
+		raw := buildWebPTestPayload(struct {
+			tag  string
+			size uint32
+			data []byte
+		}{tag: "VP8X", size: 10, data: vp8x[:]})
+
+		w, h, err := decodeWebPDimensions(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if w != 1200 || h != 800 {
+			t.Fatalf("got %dx%d, want 1200x800", w, h)
+		}
+	})
+
+	t.Run("VP8 valid", func(t *testing.T) {
+		var vp8 [10]byte
+		binary.LittleEndian.PutUint16(vp8[6:8], 640)
+		binary.LittleEndian.PutUint16(vp8[8:10], 480)
+		raw := buildWebPTestPayload(struct {
+			tag  string
+			size uint32
+			data []byte
+		}{tag: "VP8 ", size: 10, data: vp8[:]})
+
+		w, h, err := decodeWebPDimensions(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if w != 640 || h != 480 {
+			t.Fatalf("got %dx%d, want 640x480", w, h)
+		}
+	})
+
+	t.Run("VP8L after odd-sized metadata chunk", func(t *testing.T) {
+		var vp8l [5]byte
+		vp8l[0] = 0x2f
+		// width = 320 (319), height = 240 (239)
+		bits := uint32(319) | (uint32(239) << 14)
+		binary.LittleEndian.PutUint32(vp8l[1:5], bits)
+
+		raw := buildWebPTestPayload(
+			struct {
+				tag  string
+				size uint32
+				data []byte
+			}{tag: "EXIF", size: 3, data: []byte{'a', 'b', 'c', 0x00}}, // 奇数长度含 1 字节对齐填充
+			struct {
+				tag  string
+				size uint32
+				data []byte
+			}{tag: "VP8L", size: 5, data: vp8l[:]},
+		)
+
+		w, h, err := decodeWebPDimensions(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if w != 320 || h != 240 {
+			t.Fatalf("got %dx%d, want 320x240", w, h)
+		}
+	})
+
+	t.Run("rejects oversized chunk header without allocating", func(t *testing.T) {
+		raw := buildWebPTestPayload(struct {
+			tag  string
+			size uint32
+			data []byte
+		}{tag: "VP8X", size: 0xFFFFFFFE, data: nil})
+
+		if _, _, err := decodeWebPDimensions(bytes.NewReader(raw)); err == nil {
+			t.Fatal("expected error for oversized chunk size")
+		}
+	})
+
+	t.Run("rejects truncated VP8X chunk", func(t *testing.T) {
+		raw := buildWebPTestPayload(struct {
+			tag  string
+			size uint32
+			data []byte
+		}{tag: "VP8X", size: 6, data: make([]byte, 6)})
+
+		if _, _, err := decodeWebPDimensions(bytes.NewReader(raw)); err == nil {
+			t.Fatal("expected error for short VP8X chunk")
+		}
+	})
 }
