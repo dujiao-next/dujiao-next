@@ -286,53 +286,68 @@ func validateSVGSafety(data []byte) error {
 }
 
 func decodeWebPDimensions(src io.ReadSeeker) (int, int, error) {
-	if _, err := src.Seek(0, 0); err != nil {
+	fileSize, err := src.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, 0, err
+	}
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return 0, 0, err
 	}
 
-	header := make([]byte, 12)
-	if _, err := io.ReadFull(src, header); err != nil {
+	var header [12]byte
+	if _, err := io.ReadFull(src, header[:]); err != nil {
 		return 0, 0, err
 	}
 	if string(header[0:4]) != "RIFF" || string(header[8:12]) != "WEBP" {
 		return 0, 0, fmt.Errorf("无效的 WebP 文件头")
 	}
 
-	for {
-		chunkHeader := make([]byte, 8)
-		if _, err := io.ReadFull(src, chunkHeader); err != nil {
+	const maxWebPChunks = 256
+	for i := 0; i < maxWebPChunks; i++ {
+		var chunkHeader [8]byte
+		if _, err := io.ReadFull(src, chunkHeader[:]); err != nil {
 			return 0, 0, err
 		}
 		chunkType := string(chunkHeader[0:4])
-		chunkSize := int(binary.LittleEndian.Uint32(chunkHeader[4:8]))
-		if chunkSize < 0 {
+		chunkSize := int64(binary.LittleEndian.Uint32(chunkHeader[4:8]))
+		curPos, err := src.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return 0, 0, err
+		}
+		if chunkSize < 0 || curPos+chunkSize > fileSize {
 			return 0, 0, fmt.Errorf("无效的 WebP chunk")
 		}
 
-		data := make([]byte, chunkSize)
-		if _, err := io.ReadFull(src, data); err != nil {
-			return 0, 0, err
-		}
-
-		if chunkType == "VP8X" {
-			if len(data) < 10 {
+		switch chunkType {
+		case "VP8X":
+			if chunkSize < 10 {
 				return 0, 0, fmt.Errorf("VP8X chunk 长度不足")
+			}
+			var data [10]byte
+			if _, err := io.ReadFull(src, data[:]); err != nil {
+				return 0, 0, err
 			}
 			width := 1 + int(data[4]) + int(data[5])<<8 + int(data[6])<<16
 			height := 1 + int(data[7]) + int(data[8])<<8 + int(data[9])<<16
 			return width, height, nil
-		}
-		if chunkType == "VP8 " {
-			if len(data) < 10 {
+		case "VP8 ":
+			if chunkSize < 10 {
 				return 0, 0, fmt.Errorf("VP8 chunk 长度不足")
+			}
+			var data [10]byte
+			if _, err := io.ReadFull(src, data[:]); err != nil {
+				return 0, 0, err
 			}
 			width := int(binary.LittleEndian.Uint16(data[6:8]) & 0x3FFF)
 			height := int(binary.LittleEndian.Uint16(data[8:10]) & 0x3FFF)
 			return width, height, nil
-		}
-		if chunkType == "VP8L" {
-			if len(data) < 5 {
+		case "VP8L":
+			if chunkSize < 5 {
 				return 0, 0, fmt.Errorf("VP8L chunk 长度不足")
+			}
+			var data [5]byte
+			if _, err := io.ReadFull(src, data[:]); err != nil {
+				return 0, 0, err
 			}
 			if data[0] != 0x2f {
 				return 0, 0, fmt.Errorf("VP8L 签名无效")
@@ -343,10 +358,16 @@ func decodeWebPDimensions(src io.ReadSeeker) (int, int, error) {
 			return width, height, nil
 		}
 
+		skip := chunkSize
 		if chunkSize%2 == 1 {
-			if _, err := src.Seek(1, io.SeekCurrent); err != nil {
-				return 0, 0, err
-			}
+			skip++
+		}
+		if curPos+skip > fileSize {
+			return 0, 0, fmt.Errorf("无效的 WebP chunk")
+		}
+		if _, err := src.Seek(skip, io.SeekCurrent); err != nil {
+			return 0, 0, err
 		}
 	}
+	return 0, 0, fmt.Errorf("WebP chunk 数量超出限制")
 }
