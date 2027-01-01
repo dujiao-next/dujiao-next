@@ -284,30 +284,68 @@ func KeyByIPAndJSONField(field string) RateLimitKeyFunc {
 	}
 }
 
+const maxRateLimitInspectBodyBytes = 1 << 20
+
+type compositeReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
 func readJSONField(c *gin.Context, field string) string {
 	if c == nil || c.Request == nil || c.Request.Body == nil {
 		return ""
 	}
-	body, err := io.ReadAll(c.Request.Body)
+	origBody := c.Request.Body
+	body, err := io.ReadAll(io.LimitReader(origBody, maxRateLimitInspectBodyBytes+1))
 	if err != nil {
 		return ""
 	}
-	c.Request.Body = io.NopCloser(bytes.NewBuffer(body))
+	if len(body) > maxRateLimitInspectBodyBytes {
+		c.Request.Body = compositeReadCloser{
+			Reader: io.MultiReader(bytes.NewReader(body), origBody),
+			Closer: origBody,
+		}
+		return ""
+	}
+	_ = origBody.Close()
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
 	if len(body) == 0 {
 		return ""
 	}
-	var payload map[string]interface{}
-	if err := json.Unmarshal(body, &payload); err != nil {
+
+	// 按顶层键顺序解析并做大小写不敏感匹配（重复键取最后一个），
+	// 与 Go encoding/json 结构体反序列化保持一致，避免仅改字段大小写落回纯 IP key。
+	dec := json.NewDecoder(bytes.NewReader(body))
+	tok, err := dec.Token()
+	if err != nil {
 		return ""
 	}
-	value, ok := payload[field]
-	if !ok {
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
 		return ""
 	}
-	if text, ok := value.(string); ok {
-		return strings.TrimSpace(text)
+	matched := ""
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return matched
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return matched
+		}
+		var rawVal json.RawMessage
+		if err := dec.Decode(&rawVal); err != nil {
+			return matched
+		}
+		if strings.EqualFold(key, field) {
+			var text string
+			if err := json.Unmarshal(rawVal, &text); err == nil {
+				matched = strings.TrimSpace(text)
+			}
+		}
 	}
-	return ""
+	return matched
 }
 
 func toInt64(value interface{}) (int64, bool) {
