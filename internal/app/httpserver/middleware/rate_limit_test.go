@@ -37,6 +37,79 @@ func TestKeyByIPAndJSONField(t *testing.T) {
 	}
 }
 
+func TestKeyByIPAndJSONFieldCaseInsensitiveAndDuplicateKeys(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "uppercase key",
+			body: `{"EMAIL":"Target@Example.com"}`,
+			want: "target@example.com|1.2.3.4",
+		},
+		{
+			name: "mixed case key",
+			body: `{"Email":"Target@Example.com"}`,
+			want: "target@example.com|1.2.3.4",
+		},
+		{
+			name: "duplicate key last wins",
+			body: `{"email":"first@example.com","Email":"Second@Example.com"}`,
+			want: "second@example.com|1.2.3.4",
+		},
+		{
+			name: "nested object ignored",
+			body: `{"nested":{"email":"inner@example.com"},"Email":"Outer@Example.com"}`,
+			want: "outer@example.com|1.2.3.4",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/auth", strings.NewReader(tc.body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Request.RemoteAddr = "1.2.3.4:5678"
+
+			if got := KeyByIPAndJSONField("email")(c); got != tc.want {
+				t.Fatalf("key want %q got %q", tc.want, got)
+			}
+			restored, err := io.ReadAll(c.Request.Body)
+			if err != nil {
+				t.Fatalf("read restored body failed: %v", err)
+			}
+			if string(restored) != tc.body {
+				t.Fatalf("restored body mismatch: got %q want %q", string(restored), tc.body)
+			}
+		})
+	}
+}
+
+func TestReadJSONFieldSkipsOversizedBodyWithoutTruncation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	oversized := `{"email":"a@b.com","pad":"` + strings.Repeat("x", maxRateLimitInspectBodyBytes+128) + `"}`
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/auth", strings.NewReader(oversized))
+	c.Request.RemoteAddr = "5.6.7.8:9999"
+
+	if got := KeyByIPAndJSONField("email")(c); got != "5.6.7.8" {
+		t.Fatalf("oversized body should fall back to client IP, got %q", got)
+	}
+	restored, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		t.Fatalf("read restored oversized body failed: %v", err)
+	}
+	if len(restored) != len(oversized) {
+		t.Fatalf("restored body length want %d got %d", len(oversized), len(restored))
+	}
+}
+
 func TestRateLimitMiddlewareWithoutClient(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
